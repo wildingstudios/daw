@@ -117,7 +117,7 @@ A time signature marker moves in whole bars. Dragging a combined tempo and time 
 
 | Context | Input | Default action | Notes |
 | --- | --- | --- | --- |
-| Item (`item`) | drag | Move |  |
+| Item (`item`) | drag | Move | Drag below the last track to [preview a new track](ARRANGER.md). Release there to create it or press Escape to cancel. |
 |  | Shift drag | Move ignoring snap |  |
 |  | Ctrl drag / Ctrl+Shift drag | Copy / ignoring snap |  |
 |  | Alt drag | Move contents ignoring snap |  |

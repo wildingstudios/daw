@@ -78,6 +78,10 @@ Dragging an edge moves the edges of the other selected items that were there as 
 
 Over MCP the defaults are the `loop_defaults` tool, and the commands are `item-loop`, `item-loop-section`, `loop-defaults` and `limit-edges`.
 
+Drag an item into the empty space below the last track to preview a **New track**. If the tracks fill the arranger, hold the pointer near the bottom to scroll down. Release in the empty space to create the track and move the item there. Hold **Ctrl** (**⌘** on macOS) to copy it instead. Drag back onto an existing track to use that track, or press **Escape** to cancel. Undo removes the new track and restores the original items in one step.
+
+![A Pad item previewed on a new track below the last track](images/item-new-track.png)
+
 Ctrl-click (⌘ on macOS) items to pick several, Shift-click for every item between the last one clicked and this one, across the tracks between. Dragging one moves or copies them all: each one draws where it will land, on its own track moved by as many rows as the one held, with an outline left where it stays when copying. Item > Glue items (also in an item's right-click menu) works as follows.
 
 On each track, picked items that touch or overlap become one item spanning them. Audio items render to a new file in the project's Audio folder (with their fades, gain, rate, pitch and stretch markers, without the track's effects or fader), and MIDI items merge their notes, controllers and expression into one MIDI item, leaving out what their edges hid.

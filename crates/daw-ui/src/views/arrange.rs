@@ -2813,7 +2813,8 @@ fn drag_handler(r: ItemRef, mode: DragMode, rows: Rc<[TrackId]>) -> impl Fn(&mut
                     s.notice = Some("The item is locked".into());
                     return;
                 }
-                s.item_drag = Some(ItemDrag { item: r, mode, act, dx: 0.0, dy: 0.0 });
+                d.data = s.lives.rows_y.get();
+                s.item_drag = Some(ItemDrag { item: r, mode, act, dx: 0.0, dy: 0.0, new_track: false });
             }
             Phase::Move if s.item_drag.is_none() => {}
             Phase::Move => {
@@ -2822,7 +2823,20 @@ fn drag_handler(r: ItemRef, mode: DragMode, rows: Rc<[TrackId]>) -> impl Fn(&mut
                 let bend = matches!(act, Act::XfadeCurves | Act::FadeCurve);
                 let dy = if (mode == DragMode::Move && !matches!(act, Act::TimeOnly | Act::Slip)) || rate || bend { d.dy } else { 0.0 };
                 let dx = if bend { 0.0 } else { dx };
-                s.item_drag = Some(ItemDrag { item: r, mode, act, dx, dy });
+                let mut drag = ItemDrag { item: r, mode, act, dx, dy, new_track: false };
+                if can_change_track(drag) && past_drag_threshold(drag) {
+                    drag.dy += s.lives.rows_y.get() - d.data;
+                    let [x, y] = d.window_point();
+                    tx.element_at_in("rows", x, y, |s: &mut State, hit, tx| {
+                        if let Some(drag) = &mut s.item_drag {
+                            drag.new_track = hit.and_then(|h| h.data::<Target>().copied()) == Some(Target::NewTrack);
+                            if drag.new_track {
+                                tx.scroll_into_view_in("rows", "item-new-track");
+                            }
+                        }
+                    });
+                }
+                s.item_drag = Some(drag);
             }
             Phase::Up => {
                 let Some(drag) = s.item_drag.take() else { return };
@@ -2860,26 +2874,23 @@ fn drag_handler(r: ItemRef, mode: DragMode, rows: Rc<[TrackId]>) -> impl Fn(&mut
                 if mode == DragMode::Xfade {
                     return;
                 }
-                if drag.act == Act::Render && mode == DragMode::Move {
-                    let Some(item) = s.item(r) else { return };
-                    let (to, next) = drag_result(s, drag, item, &rows, &heights(s, &rows));
-                    return s.render_item(r, crate::glue::RenderTo::Copy(to, next.position));
-                }
-                let Some(item) = s.item(r) else { return };
-                let (to, next) = drag_result(s, drag, item, &rows, &heights(s, &rows));
-                let lanes = next.lane as i32 - item.lane as i32;
-                match drag.act {
-                    Act::Slip if mode == DragMode::Move => return s.set_item("Move item contents", r, next),
-                    Act::Pitch if mode == DragMode::Move => return s.set_item("Item pitch", r, next),
-                    _ => {}
-                }
-                if mode == DragMode::Move && (s.selected_items().len() > 1 || lanes != 0) {
-                    s.move_items(next.position - item.position, rows_moved(&rows, r.track, to), lanes, drag.act.copies(), &rows);
+                if can_change_track(drag) {
+                    let [x, y] = d.window_point();
+                    let rows = rows.clone();
+                    let drag = ItemDrag { dx: if drag.act == Act::TrackOnly { 0.0 } else { d.dx }, dy: d.dy + s.lives.rows_y.get() - d.data, ..drag };
+                    tx.element_at_in("rows", x, y, move |s: &mut State, hit, _| {
+                        let Some(hit) = hit else { return };
+                        let new_track = hit.data::<Target>() == Some(&Target::NewTrack);
+                        drop_items(s, ItemDrag { new_track, ..drag }, &rows);
+                    });
                     return;
                 }
+                if mode == DragMode::Move {
+                    return drop_items(s, drag, &rows);
+                }
+                let Some(item) = s.item(r) else { return };
+                let (_, next) = drag_result(s, drag, item, &rows, &heights(s, &rows));
                 match mode {
-                    DragMode::Move if drag.act.copies() => s.copy_item_to(r, to, next.position),
-                    DragMode::Move => s.move_item(r, to, next.position),
                     DragMode::FadeIn | DragMode::FadeOut if drag.act == Act::FadeRelativeFree => {
                         let mut all = s.fade_companions(r, mode == DragMode::FadeOut, &next);
                         all.insert(0, (r, next));
@@ -2946,10 +2957,47 @@ fn rows_moved(rows: &[TrackId], from: TrackId, to: TrackId) -> isize {
     row(to) - row(from)
 }
 
-/// What drag `d` would do: to the item it holds and, moving several picked items, to each of
-/// them, by as far along the timeline and as many rows of `rows`.
 fn past_drag_threshold(d: ItemDrag) -> bool {
     d.dx.abs() >= 3.0 || d.dy.abs() >= 3.0
+}
+
+fn can_change_track(d: ItemDrag) -> bool {
+    d.mode == DragMode::Move && matches!(d.act, Act::Move | Act::MoveFree | Act::Copy | Act::CopyFree | Act::TrackOnly)
+}
+
+fn drop_items(s: &mut State, drag: ItemDrag, rows: &[TrackId]) {
+    let r = drag.item;
+    let Some(item) = s.item(r) else { return };
+    let (to, next) = drag_result(s, drag, item, rows, &heights(s, rows));
+    match drag.act {
+        Act::Slip => return s.set_item("Move item contents", r, next),
+        Act::Pitch => return s.set_item("Item pitch", r, next),
+        Act::Render => return s.render_item(r, crate::glue::RenderTo::Copy(to, next.position)),
+        _ => {}
+    }
+    let lanes = next.lane as i32 - item.lane as i32;
+    let secs = next.position - item.position;
+    let copy = drag.act.copies();
+    if drag.new_track {
+        let moves = new_track_moves(s, r, to, secs, rows);
+        if !moves.iter().any(|m| m.0 == r && m.1 == to) {
+            return;
+        }
+        let track = s.default_track();
+        s.place_items(moves, 0, copy, Some(track));
+    } else if s.selected_items().len() > 1 || lanes != 0 {
+        s.move_items(secs, rows_moved(rows, r.track, to), lanes, copy, rows);
+    } else if copy {
+        s.copy_item_to(r, to, next.position);
+    } else {
+        s.move_item(r, to, next.position);
+    }
+}
+
+fn new_track_moves(s: &State, r: ItemRef, to: TrackId, secs: f64, rows: &[TrackId]) -> Vec<(ItemRef, TrackId, f64)> {
+    let mut list = rows.to_vec();
+    list.push(to);
+    s.item_moves(secs, rows_moved(&list, r.track, to), &list)
 }
 
 fn dragging(s: &State, d: ItemDrag, rows: &[TrackId], heights: &[f32]) -> Option<Dragged> {
@@ -2965,7 +3013,8 @@ fn dragging(s: &State, d: ItemDrag, rows: &[TrackId], heights: &[f32]) -> Option
     let item = s.item(d.item)?;
     let (to, next) = drag_result(s, d, item, rows, heights);
     let others = if d.mode == DragMode::Move && s.selected_items().len() > 1 {
-        let moves = s.item_moves(next.position - item.position, rows_moved(rows, d.item.track, to), rows);
+        let secs = next.position - item.position;
+        let moves = if d.new_track { new_track_moves(s, d.item, to, secs, rows) } else { s.item_moves(secs, rows_moved(rows, d.item.track, to), rows) };
         let step = next.lane as i32 - item.lane as i32;
         let lanes = |t: TrackId| s.project.track(t).and_then(|t| t.fixed_lanes.as_ref()).map_or(1, |f| f.lanes.len().max(1)) as i32;
         moves
@@ -3046,6 +3095,9 @@ fn drag_result(s: &State, d: ItemDrag, item: &Item, rows: &[TrackId], heights: &
     }
     next.fade_in = next.fade_in.min(next.length);
     next.fade_out = next.fade_out.min(next.length - next.fade_in);
+    if d.new_track {
+        return (TrackId(s.project.next_id), next);
+    }
     let from = rows.iter().position(|&id| id == d.item.track).unwrap_or(0);
     let layout = s.project.track(d.item.track).map(|t| RowLayout::of(s, t)).filter(|l| l.fixed > 0);
     let Some(layout) = layout.filter(|_| d.mode == DragMode::Move) else {
@@ -3348,6 +3400,27 @@ impl State {
     }
 }
 
+fn landing_item(s: &State, key: String, from: ItemRef, next: &Item, h: f32) -> El {
+    let tint = track_rgb(next.shown_color(s.project.track(from.track).and_then(|t| t.color)));
+    exact(el().key(key).absolute(pos_x(s, next.position), 5.0)
+        .size(span_w(s, next.position, next.end()).max(6.0), h - 10.0)
+        .radius(7.0).fill(tint.alpha(0.3)).border(1.5, fg(0.85)))
+}
+
+fn new_track_preview(s: &State, d: &Dragged) -> El {
+    let h = s.zoom_height().unwrap_or(ROW_H);
+    let items = d.all().filter(|m| m.1 == d.to).map(|(from, _, item)| {
+        let key = if from == d.drag.item { "drop-landing".into() } else { format!("drop-landing-{}", item.id.0) };
+        let label = item.take().map(|take| text(take.name.clone()).font(SMALL).color(TEXT()).truncate());
+        landing_item(s, key, from, item, h).clip_rounded(7.0).px(10.0).center_y().children(label)
+    });
+    exact(row().key("item-new-track").absolute(0., 0.).w_full().h(h)
+        .fill(CYAN().alpha(0.06)).border(1., CYAN().alpha(0.4))
+        .child(row().w(s.track_panel_width()).h_full().px(14.).gap(8.).center_y().fill(CYAN().alpha(0.08))
+            .child(icon::PLUS.el(16., CYAN())).child(text("New track").font(SMALL).color(CYAN())))
+        .child(el().grow(1.).h_full().clip_rounded(0.).children(items)))
+}
+
 fn lane(s: &State, t: &Track, info: &RowInfo, rows: &Rc<[TrackId]>, dragged: Option<&Dragged>, children: &[usize]) -> El {
     let id = t.id;
     let color = track_rgb(t.color);
@@ -3421,9 +3494,7 @@ fn lane(s: &State, t: &Track, info: &RowInfo, rows: &Rc<[TrackId]>, dragged: Opt
     let lead = dragged.map(|d| d.drag.item);
     let key = |what: &str, r: ItemRef, item: &Item| if lead == Some(r) { what.to_string() } else { format!("{what}-{}", item.id.0) };
     for (from, _, next) in landing() {
-        let src = s.project.track(from.track);
-        let tint = track_rgb(next.shown_color(src.map_or(t.color, |f| f.color)));
-        l = l.child(exact(el().key(key("drop-landing", from, next)).absolute(pos_x(s, next.position), 5.0).size(span_w(s, next.position, next.end()).max(6.0), base_h(t) - 10.0).radius(7.0).fill(tint.alpha(0.3)).border(1.5, fg(0.85))));
+        l = l.child(landing_item(s, key("drop-landing", from, next), from, next, base_h(t)));
     }
     if let Some(d) = dragged.filter(|d| d.drag.act.copies()) {
         for (r, _, _) in d.all().filter(|m| m.0.track == id) {
@@ -4122,6 +4193,7 @@ pub fn view(s: &State, height: f32) -> El {
     let dragged: Rc<Option<Dragged>> = Rc::new(s.item_drag.and_then(|d| dragging(s, d, &rows, &heights)));
     let tail = el()
         .key("arrange-empty")
+        .data(Target::NewTrack)
         .w_full()
         .grow(1.0)
         .min_h((height - header_h(s) - ROW_H).max(ROW_H))
@@ -4166,6 +4238,7 @@ pub fn view(s: &State, height: f32) -> El {
     };
     let below = 12.0;
     let tail = tail
+        .children(dragged.as_ref().as_ref().filter(|d| d.drag.new_track).map(|d| new_track_preview(s, d)))
         .children(new_track.then(|| s.drop_hover.zip(s.drop_file.as_ref()).map(|((_, at), path)| drop_ghost(s, "drop-ghost", path, at, s.track_panel_width(), below, ROW_H))).flatten())
         .children(device_new.then(|| exact(el().key("device-new-track").absolute(s.track_panel_width(), below).w_full().h(ROW_H - 10.0).radius(7.0).fill(CYAN().alpha(0.08)).border(1.0, CYAN().alpha(0.5)))));
     let tail = tail.children(s.pending.iter().filter(|p| p.track.is_none()).enumerate().map(|(k, p)| drop_ghost(s, &format!("pending-new-{k}"), &p.path, p.position, s.track_panel_width(), below + k as f32 * ROW_H, ROW_H)));
@@ -4205,12 +4278,14 @@ pub fn view(s: &State, height: f32) -> El {
         move |s: &State, i| s.project.tracks.get(infos[i].index).filter(|t| t.id == ids[i]).map_or_else(el, |t| track_row(s, t, &ids, &infos[i], (*dragged).as_ref(), folder_media.get(&t.id).map_or(&[], Vec::as_slice), deepest)),
     ).virtual_rows_version(&version[..]);
     let rows_y = s.lives.rows_y.clone();
+    let scroll_items = s.item_drag.is_some_and(|d| can_change_track(d) && past_drag_threshold(d) && !d.new_track);
     let rows = col()
         .key("rows")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(rune_ui::ScrollSpec::default())
+        .scroll_drag_auto_scroll(rune_ui::DragAutoScroll::default().on_pointer_drag(scroll_items))
         .on_scroll_offset(move |at| {
             rows_y.set(at.offset[1]);
         })
@@ -4467,7 +4542,7 @@ mod tests {
         let r = ItemRef { track: s.project.tracks[0].id, index: 0 };
         let rows: Vec<TrackId> = s.project.tracks.iter().map(|t| t.id).collect();
         let item = s.item(r).unwrap().clone();
-        drag_result(s, ItemDrag { item: r, mode: DragMode::Move, act, dx, dy }, &item, &rows, &heights(s, &rows))
+        drag_result(s, ItemDrag { item: r, mode: DragMode::Move, act, dx, dy, new_track: false }, &item, &rows, &heights(s, &rows))
     }
 
     #[test]
@@ -4870,7 +4945,7 @@ mod tests {
         s.click_item(other, rune_ui::Mods { cmd: true, ctrl: true, ..Default::default() });
         let rows: Vec<TrackId> = super::super::order_in(&s, &s.project.routing());
         let dy = heights(&s, &rows)[0];
-        s.item_drag = Some(ItemDrag { item: lead, mode: DragMode::Move, act: Act::Move, dx: 0.0, dy });
+        s.item_drag = Some(ItemDrag { item: lead, mode: DragMode::Move, act: Act::Move, dx: 0.0, dy, new_track: false });
         let mut rt = crate::cursor::window(s);
         rt.frame(1.0 / 60.0);
         let inside = |rt: &rune_ui::Runtime<State>, key: &str, lane: TrackId| {
@@ -4930,7 +5005,7 @@ mod tests {
         item.add_stretch_marker(4.0);
         s.project.tracks[0].items[0] = item.clone();
         let heights = heights(&s, &rows);
-        let drag = |mode, act, dx, dy| drag_result(&s, ItemDrag { item: r, mode, act, dx, dy }, &item, &rows, &heights).1;
+        let drag = |mode, act, dx, dy| drag_result(&s, ItemDrag { item: r, mode, act, dx, dy, new_track: false }, &item, &rows, &heights).1;
         let faster = drag(DragMode::Rate(1), Act::RateRipple, 0.0, -100.0);
         assert!(faster.stretch[1].pos < 2.0 && faster.length < 8.0, "a faster stretch pulls the rest of the item in");
         assert!((faster.stretch[2].pos - faster.stretch[1].pos - 2.0).abs() < 1e-9, "later stretches keep their length");
@@ -4960,7 +5035,7 @@ mod tests {
         let heights = heights(&s, &rows);
         let mut item = s.project.tracks[0].items[0].clone();
         (item.position, item.snap_offset) = (0.3, 0.123);
-        let next = drag_result(&s, ItemDrag { item: r, mode: DragMode::Move, act: Act::Move, dx: 37.0, dy: 0.0 }, &item, &rows, &heights).1;
+        let next = drag_result(&s, ItemDrag { item: r, mode: DragMode::Move, act: Act::Move, dx: 37.0, dy: 0.0, new_track: false }, &item, &rows, &heights).1;
         let point = next.position + item.snap_offset;
         assert!((snap(&s, point) - point).abs() < 1e-9, "the snap offset lands on the grid: {point}");
         assert!((snap(&s, next.position) - next.position).abs() > 1e-6, "not the item's start");

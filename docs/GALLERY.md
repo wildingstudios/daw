@@ -7,6 +7,7 @@ Open an image at 2560 × 1440 or follow its guide. The arrangement uses the [dem
 | Full resolution | Guide |
 | --- | --- |
 | [Arranger](images/daw.png) | [Arranger](ARRANGER.md) |
+| [Dragging an item to a new track](images/item-new-track.png) | [Arranger](ARRANGER.md) |
 | [Light theme](images/daw-light.png) | [Settings and actions](SETTINGS.md) |
 | [Performance](images/performance.png) | [Performance](PERFORMANCE.md) |
 | [Mixer](images/mixer.png) | [Mixer and routing](MIXER.md) |

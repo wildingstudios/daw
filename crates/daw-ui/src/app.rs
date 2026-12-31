@@ -1140,15 +1140,20 @@ impl State {
         self.sync();
     }
 
-    pub fn add_track(&mut self) {
+    pub(crate) fn default_track(&mut self) -> daw_core::Track {
         let mut track = self.fresh_track(0);
+        track.fx = self.default_track_fx();
+        track.height = self.zoom_height();
+        track
+    }
+
+    pub fn add_track(&mut self) {
+        let mut track = self.default_track();
         let (index, parent) = match self.selected.and_then(|id| self.project.index_of(id)) {
             Some(i) => (i + 1, self.project.tracks[i].parent),
             None => (self.project.tracks.len(), None),
         };
         track.parent = parent;
-        track.fx = self.default_track_fx();
-        track.height = self.zoom_height();
         let id = track.id;
         self.edit("Add track", Edit::InsertTrack { index, track: Box::new(track) });
         self.selected = Some(id);
@@ -3007,7 +3012,16 @@ pub fn run(options: Options) {
                 crate::demo::items(s);
                 let r = crate::media::ItemRef { track: s.project.tracks[2].id, index: 0 };
                 s.item = Some(r);
-                s.item_drag = Some(ItemDrag { item: r, mode: crate::media::DragMode::Move, act: crate::mouse::Act::Copy, dx: 260.0, dy: 95.0 });
+                s.item_drag = Some(ItemDrag { item: r, mode: crate::media::DragMode::Move, act: crate::mouse::Act::Copy, dx: 260.0, dy: 95.0, new_track: false });
+            }),
+            ("item-new-track", |s| {
+                crate::demo::items(s);
+                s.settings.hide_dock = true;
+                s.bars = 16.0;
+                let r = crate::media::ItemRef { track: s.project.tracks[2].id, index: 0 };
+                s.item = Some(r);
+                s.selected = Some(r.track);
+                s.item_drag = Some(ItemDrag { item: r, mode: crate::media::DragMode::Move, act: crate::mouse::Act::Move, dx: 0.0, dy: 160.0, new_track: true });
             }),
             ("take-envelope", |s| {
                 crate::demo::items(s);

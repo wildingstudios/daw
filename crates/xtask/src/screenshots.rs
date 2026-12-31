@@ -5,6 +5,7 @@ use std::{env, fs, path::Path, process::Command};
 #[rustfmt::skip]
 const VIEWS: &[(&str, &str, &str, &str, &str)] = &[
     ("daw", "daw", "workspace", "ARRANGER", "Arranger"),
+    ("item-new-track", "item-new-track", "workspace", "ARRANGER", "Dragging an item to a new track"),
     ("daw-light", "daw", "workspace", "SETTINGS", "Light theme"),
     ("performance", "daw", "performance", "PERFORMANCE", "Performance"),
     ("mixer", "daw", "mixer", "MIXER", "Mixer"),

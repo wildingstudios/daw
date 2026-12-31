@@ -175,9 +175,14 @@ impl State {
     /// Move, or copy when `copy`, every picked item by `secs` along the timeline, `rows` down
     /// the tracks of `list` and `lanes` down its track's fixed lanes, as one step.
     pub fn move_items(&mut self, secs: f64, rows: isize, lanes: i32, copy: bool, list: &[TrackId]) {
-        let moves: Vec<(ItemId, TrackId, f64, i32)> = self.item_moves(secs, rows, list).into_iter().filter_map(|(r, to, at)| Some((self.item(r)?.id, to, at, lanes))).collect();
+        self.place_items(self.item_moves(secs, rows, list), lanes, copy, None);
+    }
+
+    pub(crate) fn place_items(&mut self, moves: Vec<(ItemRef, TrackId, f64)>, lanes: i32, copy: bool, append: Option<daw_core::Track>) {
+        let moves: Vec<_> = moves.into_iter().filter_map(|(r, to, at)| Some((self.item(r)?.id, to, at, lanes))).collect();
         let lead = self.item.and_then(|r| self.item(r)).map(|i| i.id);
-        if let Some(edit) = Edit::move_items_lanes(&self.project, &moves, copy) {
+        let new_track = append.as_ref().map(|t| t.id);
+        if let Some(edit) = Edit::move_items_with_track(&self.project, &moves, copy, append) {
             let mut shifts: Vec<(TrackId, f64, f64)> = Vec::new();
             for &(id, to, at, _) in &moves {
                 let Some((track, index)) = self.project.find_item(id) else { continue };
@@ -191,8 +196,21 @@ impl State {
             }
             let gaps: Vec<(TrackId, Option<u16>, Gap)> = shifts.into_iter().map(|(t, at, by)| (t, None, Gap::Shift { at, by })).collect();
             let placed: Vec<ItemId> = if copy { Vec::new() } else { moves.iter().map(|m| m.0).collect() };
-            self.ripple_edit(if copy { "Copy items" } else { "Move items" }, edit, &gaps, &placed);
-            if !copy {
+            let label = match (copy, new_track.is_some()) {
+                (true, true) => "Copy items to new track",
+                (false, true) => "Move items to new track",
+                (true, false) => "Copy items",
+                (false, false) => "Move items",
+            };
+            self.ripple_edit(label, edit, &gaps, &placed);
+            if let Some(track) = new_track.and_then(|id| self.project.track(id)) {
+                let index = moves.iter().filter(|m| m.1 == track.id).position(|m| Some(m.0) == lead).unwrap_or(0);
+                self.item = Some(ItemRef { track: track.id, index });
+                self.selected = Some(track.id);
+                if copy {
+                    self.picked_items = track.items.iter().map(|i| i.id).collect();
+                }
+            } else if !copy {
                 self.item = lead.and_then(|id| self.project.find_item(id)).map(|(track, index)| ItemRef { track, index });
             }
         }

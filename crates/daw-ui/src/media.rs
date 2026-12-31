@@ -90,6 +90,7 @@ pub struct ItemDrag {
     pub act: crate::mouse::Act,
     pub dx: f32,
     pub dy: f32,
+    pub new_track: bool,
 }
 
 /// A file waiting to load before it goes on a track. `None` makes a new track.

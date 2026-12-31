@@ -57,6 +57,141 @@ fn settle(rt: &mut Runtime<State>, clock: &mut f64) {
     rt.frame(*clock);
 }
 
+fn has_preview(rt: &Runtime<State>) -> bool {
+    rt.elements().iter().any(|e| e.key.as_deref() == Some("item-new-track"))
+}
+
+#[test]
+fn item_new_track_is_only_created_on_drop_and_undo_restores_the_item() {
+    let (mut rt, id, _) = setup();
+    let original = rt.state.project.tracks[0].items[0].id;
+    let next = rt.state.project.next_id;
+    let (x, y) = lane_at(&rt, id, 3.0);
+    let end = rect(&rt, "arrange-empty")[1];
+    let x2 = x + second(&rt, id);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x2, end + 2.0);
+    rt.frame(0.2);
+    assert!(has_preview(&rt));
+    assert_eq!(rt.state.project.tracks.len(), 2);
+    assert_eq!(rt.state.project.next_id, next);
+    assert_eq!(rt.state.project.find_item(original), Some((id, 0)));
+    let ghost = rect(&rt, "item-new-track");
+    let clip = rect(&rt, "drop-landing");
+    assert!((ghost[1] - end).abs() < 1.0 && clip[1] > end);
+    assert!((clip[0] + clip[2] * 0.5 - x2).abs() < 2.0);
+    rt.pointer_up(x2, end + 2.0);
+    rt.frame(0.4);
+    assert!(!has_preview(&rt));
+    assert_eq!(rt.state.project.tracks.len(), 3);
+    let added = &rt.state.project.tracks[2];
+    let dest = added.id;
+    assert_eq!(rt.state.selected, Some(dest));
+    assert_eq!(rt.state.project.find_item(original), Some((dest, 0)));
+    assert!(near(added.items[0].position, 3.0));
+    rt.state.undo();
+    assert_eq!(rt.state.project.tracks.len(), 2);
+    assert_eq!(rt.state.project.find_item(original), Some((id, 0)));
+    rt.state.redo();
+    assert_eq!(rt.state.project.find_item(original), Some((dest, 0)));
+}
+
+#[test]
+fn item_new_track_disappears_on_cancel_or_return_to_a_track() {
+    for cancel in [true, false] {
+        let (mut rt, id, below) = setup();
+        let next = rt.state.project.next_id;
+        let (x, y) = lane_at(&rt, id, 3.0);
+        let end = rect(&rt, "arrange-empty")[1];
+        rt.pointer_down(x, y);
+        rt.pointer_move(x, end + 30.0);
+        rt.frame(0.1);
+        assert!(has_preview(&rt));
+        if cancel {
+            rt.key(rune_ui::KeyEvent { key: rune_ui::Key::Escape, mods: none() });
+            rt.pointer_up(x, end + 30.0);
+        } else {
+            let y2 = lane_at(&rt, below, 3.0).1;
+            rt.pointer_move(x, y2);
+            rt.frame(0.2);
+            assert!(!has_preview(&rt));
+            rt.pointer_up(x, y2);
+        }
+        rt.frame(0.5);
+        assert!(!has_preview(&rt));
+        assert_eq!(rt.state.project.tracks.len(), 2);
+        assert_eq!(rt.state.project.next_id, next);
+        assert_eq!(rt.state.project.tracks[1].items.len(), usize::from(!cancel));
+    }
+}
+
+#[test]
+fn item_new_track_uses_the_release_position_even_without_another_move_event() {
+    let (mut rt, id, _) = setup();
+    let next = rt.state.project.next_id;
+    let (x, y) = lane_at(&rt, id, 3.0);
+    let end = rect(&rt, "arrange-empty")[1];
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, end + 20.);
+    rt.frame(0.1);
+    assert!(has_preview(&rt));
+    rt.pointer_up(x, 950.);
+    rt.frame(0.1);
+    assert!(!has_preview(&rt));
+    assert_eq!(rt.state.project.next_id, next);
+    assert_eq!(rt.state.project.tracks.len(), 2);
+    assert_eq!(rt.state.project.tracks[0].items.len(), 2);
+}
+
+#[test]
+fn item_new_track_copies_the_selection_and_keeps_the_originals() {
+    let (mut rt, id, _) = setup();
+    let ids: Vec<_> = rt.state.project.tracks[0].items.iter().map(|i| i.id).collect();
+    rt.state.pick_items(&ids);
+    let (x, y) = lane_at(&rt, id, 3.0);
+    let end = rect(&rt, "arrange-empty")[1];
+    drag_with(&mut rt, (x, y), (0., end + 45. - y), mods(true, false, false), &mut 0.0);
+    let tracks = &rt.state.project.tracks;
+    assert_eq!(tracks.len(), 3);
+    assert_eq!(tracks[0].items.len(), 2);
+    assert_eq!(tracks[2].items.len(), 2);
+    assert!(tracks[2].items.iter().all(|i| !ids.contains(&i.id)));
+    rt.state.undo();
+    assert_eq!(rt.state.project.tracks.len(), 2);
+}
+
+#[test]
+fn item_new_track_scrolls_into_view_below_a_full_arranger() {
+    let (mut rt, id, _) = setup();
+    rt.update(|s, _| {
+        for _ in 0..12 {
+            s.add_track();
+        }
+    });
+    rt.frame(0.2);
+    rt.frame(0.5);
+    let [_, top, _, h] = rect(&rt, "rows-scroll-area");
+    let (x, y) = lane_at(&rt, id, 3.);
+    let bottom = top + h - 18.;
+    rt.pointer_down(x, y);
+    rt.frame(1. / 60.);
+    rt.pointer_move(x, y + 40.);
+    rt.frame(1. / 60.);
+    rt.pointer_move(x, bottom);
+    for _ in 0..160 {
+        rt.frame(1. / 60.);
+        if has_preview(&rt) {
+            break;
+        }
+    }
+    assert!(has_preview(&rt), "scroll offset {}, drag {:?}, pointer {bottom}, tail {:?}", rt.state.lives.rows_y.get(), rt.state.item_drag, rect(&rt, "arrange-empty"));
+    assert_eq!(rt.state.project.tracks.len(), 14);
+    rt.pointer_up(x, bottom);
+    rt.frame(0.1);
+    assert_eq!(rt.state.project.tracks.len(), 15);
+    assert_eq!(rt.state.project.tracks[14].items.len(), 1);
+}
+
 #[test]
 fn item_clicks_select_and_move_the_cursor_and_alt_drags_slip_and_shift_alt_bends_pitch() {
     let (mut rt, id, _) = setup();

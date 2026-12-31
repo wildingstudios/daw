@@ -632,6 +632,14 @@ impl Edit {
     /// lanes, kept to the lanes of the track it lands on. An item landing on a track without
     /// fixed lanes goes to lane 0.
     pub fn move_items_lanes(p: &Project, moves: &[(ItemId, TrackId, f64, i32)], copy: bool) -> Option<Edit> {
+        Self::move_items_with_track(p, moves, copy, None)
+    }
+
+    /// Like `move_items_lanes`, optionally appending a destination track in the same edit.
+    pub fn move_items_with_track(p: &Project, moves: &[(ItemId, TrackId, f64, i32)], copy: bool, append: Option<Track>) -> Option<Edit> {
+        if let Some(t) = &append && (p.track(t.id).is_some() || !moves.iter().any(|m| m.1 == t.id)) {
+            return None;
+        }
         let mut edits = if copy { Vec::new() } else { Self::removals(p, moves.iter().map(|m| m.0)) };
         let mut lens: std::collections::HashMap<TrackId, usize> = std::collections::HashMap::new();
         let gone: Vec<(TrackId, usize)> = if copy { Vec::new() } else { moves.iter().filter_map(|m| p.find_item(m.0)).collect() };
@@ -641,7 +649,8 @@ impl Edit {
             let (from, index) = p.find_item(id)?;
             let mut item = p.track(from)?.items.get(index)?.clone();
             item.position = position.max(0.0);
-            let lanes = p.track(to)?.fixed_lanes.as_ref().map_or(1, |f| f.lanes.len().max(1));
+            let target = append.as_ref().filter(|t| t.id == to).or_else(|| p.track(to))?;
+            let lanes = target.fixed_lanes.as_ref().map_or(1, |f| f.lanes.len().max(1));
             item.lane = (item.lane as i32 + step).clamp(0, lanes as i32 - 1) as u16;
             if copy {
                 item.id = ItemId(0);
@@ -661,9 +670,12 @@ impl Edit {
                     };
                 }
             }
-            let len = lens.entry(to).or_insert_with(|| p.track(to).map_or(0, |t| t.items.len()) - gone.iter().filter(|g| g.0 == to).count());
+            let len = lens.entry(to).or_insert_with(|| target.items.len() - gone.iter().filter(|g| g.0 == to).count());
             edits.push(Edit::InsertItem { track: to, index: *len, item: Box::new(item) });
             *len += 1;
+        }
+        if let Some(track) = append {
+            edits.insert(0, Edit::InsertTrack { index: p.tracks.len(), track: Box::new(track) });
         }
         (!edits.is_empty()).then_some(Edit::Batch(edits))
     }
