@@ -235,29 +235,38 @@ fn filter(smooth: bool) -> scaling::Flags {
 /// Reads a video file's frames by time, decoding forward from the last one asked for and
 /// seeking only when a time is behind it or well ahead.
 pub struct Frames {
-    input: ff::format::context::Input,
-    stream: usize,
-    time_base: f64,
-    start: f64,
-    decoder: ff::decoder::Video,
+    source: Source,
     scaler: Option<(scaling::Context, ScaleKey)>,
-    shown: Option<(f64, frame::Video)>,
-    next: Option<(f64, frame::Video)>,
-    ended: bool,
-    /// The container seeks by guessing a time's place in the file (FFmpeg's discontinuous
-    /// timestamp formats, MPEG program and transport streams).
-    guessed: bool,
     /// Scale pictures smoothly (bicubic) rather than quickly (bilinear), as the high
     /// quality filtering when resizing.
     pub smooth: bool,
     pub info: Info,
 }
 
+enum Source {
+    Still(frame::Video),
+    Video(Box<Stream>),
+}
+
+struct Stream {
+    input: ff::format::context::Input,
+    stream: usize,
+    time_base: f64,
+    start: f64,
+    decoder: ff::decoder::Video,
+    shown: Option<(f64, frame::Video)>,
+    next: Option<(f64, frame::Video)>,
+    ended: bool,
+    /// The container seeks by guessing a time's place in the file (FFmpeg's discontinuous
+    /// timestamp formats, MPEG program and transport streams).
+    guessed: bool,
+}
+
 // SAFETY: every FFmpeg context in a `Frames` is owned by it alone and used from one thread at a time.
 unsafe impl Send for Frames {}
 
-impl Frames {
-    pub fn open(path: &Path) -> Result<Frames, MediaError> {
+impl Stream {
+    fn open(path: &Path) -> Result<(Self, Info), MediaError> {
         let input = open(path)?;
         let stream = input.streams().best(media::Type::Video).ok_or_else(|| MediaError::Unsupported("no video track".into()))?;
         let index = stream.index();
@@ -286,7 +295,7 @@ impl Frames {
         let info = Info { width: width.max(1), height: decoder.height().max(1), fps, secs };
         // SAFETY: reading the flags of the open context's demuxer.
         let guessed = unsafe { (*(*input.as_ptr()).iformat).flags } & ff::ffi::AVFMT_TS_DISCONT != 0;
-        Ok(Frames { input, stream: index, time_base, start, decoder, scaler: None, shown: None, next: None, ended: false, guessed, smooth: true, info })
+        Ok((Self { input, stream: index, time_base, start, decoder, shown: None, next: None, ended: false, guessed }, info))
     }
 
     fn pull(&mut self) -> Option<(f64, frame::Video)> {
@@ -377,9 +386,64 @@ impl Frames {
             }
         }
     }
+}
 
-    fn image(&mut self, size: (u32, u32)) -> Option<Image> {
-        let (_, f) = self.shown.as_ref()?;
+fn read_png(path: &Path) -> Result<frame::Video, MediaError> {
+    init();
+    let mut decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path)?));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let error = |e: png::DecodingError| MediaError::Decode(e.to_string());
+    let mut reader = decoder.read_info().map_err(error)?;
+    let size = reader.output_buffer_size().filter(|n| *n <= 256 * 1024 * 1024).ok_or_else(|| MediaError::Decode("PNG too large".into()))?;
+    let mut buf = vec![0; size];
+    let info = reader.next_frame(&mut buf).map_err(error)?;
+    let format = match info.color_type {
+        png::ColorType::Grayscale => Pixel::GRAY8,
+        png::ColorType::GrayscaleAlpha => Pixel::YA8,
+        png::ColorType::Rgb => Pixel::RGB24,
+        png::ColorType::Rgba => Pixel::RGBA,
+        png::ColorType::Indexed => return Err(MediaError::Decode("unexpanded PNG palette".into())),
+    };
+    let mut f = frame::Video::new(format, info.width, info.height);
+    if f.planes() == 0 {
+        return Err(MediaError::Decode("PNG frame allocation failed".into()));
+    }
+    f.set_color_range(ff::color::Range::JPEG);
+    let stride = f.stride(0);
+    copy_rows(&buf[..info.buffer_size()], info.line_size, f.data_mut(0), stride, info.line_size);
+    Ok(f)
+}
+
+impl Frames {
+    pub fn open(path: &Path) -> Result<Self, MediaError> {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+        let (source, info) = if ext.eq_ignore_ascii_case("png") {
+            let f = read_png(path)?;
+            let info = Info { width: f.width(), height: f.height(), fps: Rational(1, 1), secs: 0. };
+            (Source::Still(f), info)
+        } else {
+            let (mut stream, info) = Stream::open(path)?;
+            let source = if crate::is_image(path) && !ext.eq_ignore_ascii_case("gif") {
+                Source::Still(stream.pull().ok_or_else(|| MediaError::Decode("no image frame".into()))?.1)
+            } else {
+                Source::Video(Box::new(stream))
+            };
+            (source, info)
+        };
+        Ok(Self { source, scaler: None, smooth: true, info })
+    }
+
+    fn image(&mut self, secs: f64, size: (u32, u32), exact: bool) -> Option<Image> {
+        let f = match &mut self.source {
+            Source::Still(f) => &*f,
+            Source::Video(stream) => {
+                if !exact {
+                    stream.seek(secs);
+                }
+                stream.reach(secs, exact);
+                &stream.shown.as_ref()?.1
+            }
+        };
         let space = match f.color_space() {
             ff::color::Space::Unspecified if f.height() >= 720 => ff::color::Space::BT709,
             s => s,
@@ -403,22 +467,18 @@ impl Frames {
 
     /// The picture showing `secs` into the file, scaled to fit in `max`.
     pub fn at(&mut self, secs: f64, max: (u32, u32)) -> Option<Image> {
-        self.reach(secs.max(0.0), true);
-        self.image(fit(self.info.aspect(), max))
+        self.image(secs.max(0.0), fit(self.info.aspect(), max), true)
     }
 
     /// The picture showing `secs` into the file, scaled to exactly `size`.
     pub fn at_size(&mut self, secs: f64, size: (u32, u32)) -> Option<Image> {
-        self.reach(secs.max(0.0), true);
-        self.image((size.0.max(1), size.1.max(1)))
+        self.image(secs.max(0.0), (size.0.max(1), size.1.max(1)), true)
     }
 
     /// A picture near `secs`, quick to reach, `height` tall: for thumbnails.
     pub fn near(&mut self, secs: f64, height: u32) -> Option<Image> {
-        self.seek(secs.max(0.0));
-        self.reach(secs.max(0.0), false);
         let h = height.max(2) & !1;
-        self.image((((h as f32 * self.info.aspect()).round() as u32 & !1).max(2), h))
+        self.image(secs.max(0.0), (((h as f32 * self.info.aspect()).round() as u32 & !1).max(2), h), false)
     }
 }
 
@@ -927,6 +987,34 @@ pub fn write_video(path: &Path, rate: u32, audio: &[f32], out: VideoOut, mut pic
 mod tests {
     use super::*;
 
+    #[test]
+    fn png_stills_keep_colour_and_alpha_at_any_time() {
+        use png::ColorType::*;
+        let path = daw_core::scratch::path("visual-still.PNG");
+        for (kind, src, expected) in [
+            (Rgb, &[123, 68, 89][..], [123, 68, 89, 255]),
+            (Rgba, &[135, 73, 128, 127], [135, 73, 128, 127]),
+            (Grayscale, &[87], [87, 87, 87, 255]),
+            (GrayscaleAlpha, &[144, 65], [144, 144, 144, 65]),
+            (Indexed, &[0], [123, 68, 89, 111]),
+        ] {
+            let mut encoder = png::Encoder::new(std::fs::File::create(&path).unwrap(), 17, 9);
+            encoder.set_color(kind);
+            if kind == Indexed {
+                encoder.set_palette(&[123, 68, 89]);
+                encoder.set_trns(&[111]);
+            }
+            encoder.write_header().unwrap().write_image_data(&src.repeat(17 * 9)).unwrap();
+            let mut f = Frames::open(&path).unwrap();
+            assert_eq!((f.info.width, f.info.height), (17, 9));
+            for t in [0., 5., 0.1] {
+                let img = f.at_size(t, (17, 9)).unwrap();
+                assert_eq!(img.rgba[img.rgba.len() - 4..], expected, "{kind:?}");
+            }
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
     const COLORS: [[u8; 3]; 3] = [[220, 30, 30], [30, 200, 40], [40, 60, 230]];
 
     fn made(name: &str) -> std::path::PathBuf {
@@ -1168,7 +1256,8 @@ mod tests {
         for (gamut, space) in [(Gamut::Bt601, Space::SMPTE170M), (Gamut::Bt709, Space::BT709), (Gamut::Bt2020, Space::BT2020NCL)] {
             let path = made_out(&format!("gamut-{gamut:?}.mkv"), VideoOut { width: 160, height: 90, fps: Rational(25, 1), codec: VideoCodec::Ffv1, colorspace: Colorspace::Yuv420, gamut, ..Default::default() });
             let mut f = Frames::open(&path).unwrap();
-            assert_eq!((f.decoder.color_space(), f.decoder.format()), (space, Pixel::YUV420P), "{gamut:?}");
+            let Source::Video(stream) = &f.source else { panic!("expected video") };
+            assert_eq!((stream.decoder.color_space(), stream.decoder.format()), (space, Pixel::YUV420P), "{gamut:?}");
             for t in [0.5, 1.5, 2.5] {
                 let img = f.at(t, (160, 90)).unwrap();
                 let mid = ((45 * 160 + 80) * 4) as usize;
@@ -1180,7 +1269,8 @@ mod tests {
         for (codec, colorspace, pixel) in [(VideoCodec::Ffv1, Colorspace::Rgb, Pixel::BGRZ), (VideoCodec::Ffv1, Colorspace::Yuv422, Pixel::YUV422P), (VideoCodec::Ffv1, Colorspace::Auto, Pixel::YUV444P), (VideoCodec::Mjpeg, Colorspace::Yuv422, Pixel::YUVJ422P), (VideoCodec::Mjpeg, Colorspace::Auto, Pixel::YUVJ420P)] {
             let path = made_out(&format!("cs-{codec:?}-{colorspace:?}.mkv"), VideoOut { width: 160, height: 90, fps: Rational(25, 1), codec, colorspace, ..Default::default() });
             let mut f = Frames::open(&path).unwrap();
-            assert_eq!(f.decoder.format(), pixel, "{codec:?} as {colorspace:?}");
+            let Source::Video(stream) = &f.source else { panic!("expected video") };
+            assert_eq!(stream.decoder.format(), pixel, "{codec:?} as {colorspace:?}");
             assert!(near(&f.at(0.5, (160, 90)).unwrap(), COLORS[0]), "{codec:?} as {colorspace:?}");
             let _ = std::fs::remove_file(path);
         }

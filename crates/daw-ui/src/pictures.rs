@@ -98,7 +98,7 @@ pub fn capture_builtins() -> Result<(), Box<dyn std::error::Error>> {
     let dest = Path::new(env!("CARGO_MANIFEST_DIR")).join("previews");
     std::fs::create_dir_all(&dest)?;
     let snap = home.join("editor.png");
-    for kind in daw_core::fx::Builtin::KINDS.into_iter().chain(crate::views::devices::INSTRUMENTS) {
+    for kind in daw_core::fx::Builtin::KINDS.into_iter().chain(crate::views::devices::INSTRUMENTS).chain([daw_core::fx::visual::VIDEO_FX]) {
         for theme in ["dark", "light"] {
             let mut cmd = std::process::Command::new(&exe);
             for key in ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"] {

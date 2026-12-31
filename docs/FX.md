@@ -1,5 +1,7 @@
 # FX Chain
 
+To trigger images and video from MIDI, add [Visual Sampler](VISUAL-SAMPLER.md) to a track. Choose [Video FX](VISUAL-SAMPLER.md#apply-video-effects) to apply effects directly to that track’s pictures.
+
 [Bypass one effect or the entire chain](#bypass-one-effect-or-the-entire-chain) · [Edit the signal path](#edit-the-signal-path) · [Containers and chain commands](#containers-and-chain-commands) · [Map pins and channels](#map-pins-and-channels) · [Oversampling and parameter timing](#oversampling-and-parameter-timing) · [Presets, A/B and MIDI learn](#presets-ab-and-midi-learn)
 
 ![Parallel FX in DAW](images/fx-parallel-window.png)
@@ -8,7 +10,7 @@ Click **FX** on a track or the master to open its chain. With separate windows e
 
 Floating FX windows grow to fit a native plugin editor, up to the available screen space. Switching to a smaller editor leaves the window size alone. You can still drag the edges to resize it yourself.
 
-When the chain is narrower than 620 logical pixels, **Chain** opens the full signal path. Select a block to return to its editor or choose **Editor** to keep the current selection. Widen the window to see both panes again. The divider keeps its saved width.
+When the chain is narrower than 620 logical pixels or Visual Sampler is selected, **Chain** opens the full signal path. Select a block to return to its editor or choose **Editor** to keep the current selection. Widen the window to see both panes again. The divider keeps its saved width.
 
 In **FX Chain**, click a block to edit it in the panel. Double-click or press Enter on a focused block to open its editor in a separate window. Double-clicking a container opens its contents. The expand button beside **Add** opens the whole chain in a centered dialog. Click outside or press Escape to return to the dock.
 

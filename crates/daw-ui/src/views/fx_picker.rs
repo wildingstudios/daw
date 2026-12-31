@@ -49,6 +49,7 @@ fn matching(s: &State, p: &FxPicker) -> Rc<[Device]> {
     let words = super::browser::words(&p.query.text);
     let mut list: Vec<_> = catalog
         .iter()
+        .filter(|d| !d.kind.visual() || p.owner.is_some_and(|id| s.project.track(id).is_some()))
         .filter(|d| (!d.instrument || instruments) && d.blocked.is_none() && (words.is_empty() || d.matches(&words)))
         .cloned()
         .collect();
@@ -374,7 +375,7 @@ mod tests {
     #[test]
     fn all_stock_editors_have_both_previews_and_the_picker_opens_without_inserting() {
         let mut s = State::new();
-        for name in daw_core::fx::Builtin::KINDS.into_iter().chain(devices::INSTRUMENTS) {
+        for name in daw_core::fx::Builtin::KINDS.into_iter().chain(devices::INSTRUMENTS).chain([daw_core::fx::visual::VIDEO_FX]) {
             for light in [false, true] {
                 assert!(s.pictures.builtin(name, light).is_some(), "missing {name} preview (light={light})");
             }
@@ -532,7 +533,7 @@ mod tests {
         assert!(x >= left && x + w < rx && rx + rw <= left + width + 1.);
         assert!(y == ry && y + h < crate::cursor::rect(&rt, "blocks-in")[1]);
         crate::cursor::click_with(&mut rt, "fx-add", Default::default(), &mut time);
-        for name in ["Synthesizer", "Sampler", "EQ"].into_iter().chain(format.map(|_| "Test Piano")) {
+        for name in ["Synthesizer", "Sampler", "EQ", "Visual Sampler", "Video FX"].into_iter().chain(format.map(|_| "Test Piano")) {
             rt.state.fx_picker.as_mut().unwrap().query = TextEdit::new(name);
             assert!(matching(&rt.state, rt.state.fx_picker.as_ref().unwrap()).iter().any(|d| d.name == name));
         }

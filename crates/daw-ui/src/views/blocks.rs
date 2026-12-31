@@ -172,7 +172,7 @@ fn tint(f: &FxSlot) -> Color {
         Some(Builtin::Delay(_) | Builtin::Reverb(_) | Builtin::Chorus(_) | Builtin::Flanger(_) | Builtin::Phaser(_) | Builtin::Shifter(_) | Builtin::Dimension(_)) => VIOLET(),
         Some(Builtin::Compressor(_) | Builtin::Gate(_) | Builtin::Limiter(_) | Builtin::Clipper(_) | Builtin::Transient(_) | Builtin::Multiband(_) | Builtin::DeEsser(_)) => CYAN(),
         Some(_) => ORANGE(),
-        None if f.plays_notes() => VIOLET(),
+        None if f.accepts_notes() => VIOLET(),
         None => super::mixer::format_color(f.format),
     }
 }
@@ -398,7 +398,7 @@ fn block_menu(s: &mut State, owner: Option<TrackId>, k: usize, tx: &mut Tx) {
     s.fx_focus = Some(k);
     let f = &s.chain(owner)[k];
     let chain_os = s.project.chain_oversample(owner).unwrap_or_default();
-    let (oversample, pins, notes) = (f.oversample, f.pins.is_some(), f.plays_notes());
+    let (oversample, pins, notes) = (f.oversample, f.pins.is_some(), f.accepts_notes());
     let menu = super::fx_chain::menu(s, owner, Some(k))
         .submenu(format!("Chain oversampling ({})", chain_os.short()), oversample_menu("os-all", Some(chain_os)))
         .submenu(format!("FX instance oversampling ({})", oversample.short()), oversample_menu("os", Some(oversample)));

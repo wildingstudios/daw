@@ -330,6 +330,7 @@ pub struct State {
     pub route_hover: Option<Option<TrackId>>,
     pub pictures: crate::pictures::Pictures,
     pub video: crate::video::Monitor,
+    pub visual: views::visual::Ui,
     pub thumbs: crate::video::Thumbs,
     pub picture_run: Option<crate::pictures::Run>,
     pub selection: Option<(f64, f64)>,
@@ -804,6 +805,7 @@ impl State {
             route_hover: None,
             pictures: Default::default(),
             video: Default::default(),
+            visual: Default::default(),
             thumbs: crate::video::Thumbs::new(None),
             picture_run: None,
             selection: None,
@@ -917,6 +919,7 @@ impl State {
     }
 
     pub fn sync(&mut self) {
+        self.video.invalidate(&self.project);
         if self.engine.as_ref().is_some_and(|e| e.info().host != "Offline") {
             self.ensure_monitor_fx();
         }
@@ -1696,6 +1699,8 @@ impl State {
         self.midi.last_plugin_param = None;
         self.midi.last_builtin_param = None;
         self.clipboard.new_project();
+        self.video.clear_notes();
+        self.visual = Default::default();
         self.project = project;
         self.apply_device_master_outputs();
         self.project.monitor_fx.clear();
@@ -2125,6 +2130,7 @@ fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let view = s.view;
     let rebuild = views::edges::poll(s, tx) | tick(s, t) | asked | midi | s.js_gfx_poll(t, Some(tx)) | views::plugin_status::poll(s);
     s.browser.finish_reveal(tx);
+    if s.video_shown() && s.video.live_video() { tx.wake_at(t + 1. / 60.); }
     // Process CPU still changes after the audio graph sleeps. Sample only
     // while visible and never force the engine to wake the UI every block.
     if (s.perf_shown() || s.edges.showing(Dock::Performance)) && s.engine.is_some() { tx.wake_at(s.perf.next_sample()); }
@@ -2186,8 +2192,9 @@ pub(crate) fn tick(s: &mut State, t: f64) -> bool {
     let Some(engine) = s.engine.as_mut() else {
         s.lane_seen = lane;
         s.lives.place_playhead(&s.project, s.clock_shown(), s.cursor, s.bars);
-        if s.video_shown() {
-            rebuild |= s.video.follow(&s.project, s.cursor);
+        let video_shown = s.video_shown();
+        rebuild |= s.video.follow(&s.project, s.cursor, s.playing, video_shown);
+        if video_shown {
             s.fit_video_window();
         }
         return rebuild;
@@ -2214,6 +2221,22 @@ pub(crate) fn tick(s: &mut State, t: f64) -> bool {
     }
     let monitor_changed = engine.take_monitor_changed();
     let editors = engine.editors_open();
+    let mut learning = Vec::new();
+    if engine.visual_midi(|m| {
+        if !learning.is_empty() || s.visual.learning(&s.project, m) {
+            learning.push(m);
+        } else {
+            rebuild |= s.video.midi(&s.project, m);
+        }
+    }) {
+        s.video.clear_notes();
+        rebuild = true;
+    }
+    if let Some(m) = learning.first() {
+        views::visual::learn(s, m.message[1]);
+        for m in learning { s.video.midi(&s.project, m); }
+        rebuild = true;
+    }
     s.poll_monitor_fx(monitor_changed);
     if sync_plugins { s.sync(); rebuild = true; }
     #[cfg(windows)]
@@ -2342,8 +2365,9 @@ pub(crate) fn tick(s: &mut State, t: f64) -> bool {
     let shown = if !feed.playing && (s.jog.is_some() || seeking) { s.cursor } else { secs };
     s.lives.place_playhead(&s.project, s.clock_shown(), shown, s.bars);
     rebuild |= views::piano::sync_transport(s, shown, feed.playing);
-    if s.video_shown() {
-        rebuild |= s.video.follow(&s.project, if feed.playing { heard } else { s.cursor });
+    let video_shown = s.video_shown();
+    rebuild |= s.video.follow(&s.project, if feed.playing { heard } else { s.cursor }, feed.playing, video_shown);
+    if video_shown {
         s.fit_video_window();
     }
     s.lane_seen = lane;
@@ -3911,11 +3935,19 @@ pub fn run(options: Options) {
             ("1080-track", |s| { crate::demo::big(s); s.settings.panels_in_windows = Some(true); s.settings.hide_dock = true; }),
             ("1080-perf", |s| { crate::demo::big(s); s.settings.panels_in_windows = Some(true); s.settings.hide_performance = false; }),
             #[cfg(debug_assertions)]
+            ("visual-sampler", |s| crate::demo::visual(s, true)),
+            #[cfg(debug_assertions)]
+            ("visual-sampler-fx", views::visual::effects_scene),
+            #[cfg(debug_assertions)]
+            ("video-fx", |s| crate::demo::visual(s, false)),
+            #[cfg(debug_assertions)]
             ("builtin-preview", |s| {
                 let kind = std::env::var("DAW_PREVIEW_KIND").expect("missing built-in name");
                 match kind.as_str() {
                     "EQ" | "Multiband" | "Compressor" => fx_scene(s),
                     "Synthesizer" => synth_scene(s, views::synthesizer::SynthTab::Sound),
+                    "Visual Sampler" => crate::demo::visual(s, true),
+                    "Video FX" => crate::demo::visual(s, false),
                     name if views::devices::INSTRUMENTS.contains(&name) => {
                         s.add_track();
                         s.add_instrument(s.project.tracks.last().unwrap().id, name);

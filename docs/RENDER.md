@@ -22,7 +22,9 @@ MP3 (LAME), Ogg Vorbis (aoTuV) and Opus (libopus) are compiled into the executab
 
 ## Video rendering
 
-Choose the output size and frame rate in the **Video** section. The default is 1920 × 1080 at 30 fps. **Largest on the timeline** uses the largest picture and highest frame rate among the timeline's videos. **Keep source aspect ratio** fits each picture inside the frame and fills unused space with black bars.
+Video renders include [Visual Sampler and track Video FX](VISUAL-SAMPLER.md). Record live triggers as MIDI before rendering. A held note appears over items on its own track. Video track order determines which other tracks can cover it. Releasing the note reveals the picture at the current time. Sampler clips contribute no audio.
+
+Choose the output size and frame rate in the **Video** section. The default is 1920 × 1080 at 30 fps. **Largest on the timeline** uses the largest picture and highest frame rate among timeline and sampler media. **Keep source aspect ratio** fits each picture inside the frame and fills unused space with black bars.
 
 Choose MP4, MOV, MKV, AVI, WebM, MPEG-1, MPEG-2 transport stream (`.ts`), FLV or GIF. The dialog lists compatible encoders available in this build. GIF is silent. DV uses standard definition at 720 × 576 for 25 fps or 720 × 480 for 29.97 fps.
 

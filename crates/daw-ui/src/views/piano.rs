@@ -2858,35 +2858,39 @@ fn keyboard(f: &Frame, h: f32, held: Option<u8>, key: Option<MusicKey>, names: &
     if !f.all {
         return row_keys(f, h, held, names);
     }
+    piano_keys(|| f.shown(), f.row, h, |p| held == Some(p), key, names, key_names)
+}
+
+pub(super) fn piano_keys<I: Iterator<Item = (usize, u8)>>(rows: impl Fn() -> I, height: f32, h: f32, held: impl Fn(u8) -> bool, key: Option<MusicKey>, names: &[(usize, String)], key_names: bool) -> El {
     let mut sh = Shape::new().rect([0.0, 0.0, KEYS_W, h], hex(0xC9CCD4));
     let mut labels = Vec::new();
-    for (k, p) in f.shown() {
-        let y = k as f32 * f.row;
+    for (k, p) in rows() {
+        let y = k as f32 * height;
         if black(p) {
             continue;
         }
-        if held == Some(p) {
-            sh = sh.rect([0.0, y, KEYS_W, f.row], CYAN());
+        if held(p) {
+            sh = sh.rect([0.0, y, KEYS_W, height], CYAN());
         }
         if matches!(p % 12, 0 | 5) {
-            sh = sh.rect([0.0, y + f.row - 0.5, KEYS_W, 1.0], hex(0x8A8F9C));
+            sh = sh.rect([0.0, y + height - 0.5, KEYS_W, 1.0], hex(0x8A8F9C));
         }
     }
-    for (k, p) in f.shown() {
-        let y = k as f32 * f.row;
+    for (k, p) in rows() {
+        let y = k as f32 * height;
         if black(p) {
-            sh = sh.rounded_rect_corners([0.0, y + 0.5, KEYS_W * 0.6, f.row - 1.0], [0.0, 2.5, 2.5, 0.0], if held == Some(p) { CYAN() } else { hex(0x16181E) });
+            sh = sh.rounded_rect_corners([0.0, y + 0.5, KEYS_W * 0.6, height - 1.0], [0.0, 2.5, 2.5, 0.0], if held(p) { CYAN() } else { hex(0x16181E) });
         }
         if key.is_some_and(|k| k.contains(p)) {
-            sh = sh.rounded_rect([KEYS_W - 6.0, y + f.row / 2.0 - 2.0, 4.0, 4.0], 2.0, VIOLET());
+            sh = sh.rounded_rect([KEYS_W - 6.0, y + height / 2.0 - 2.0, 4.0, 4.0], 2.0, VIOLET());
         }
         match names.iter().find(|(row, _)| *row == k) {
             Some((_, name)) => {
-                let ink = if held == Some(p) { on_accent(CYAN()) } else if black(p) { white(0.95) } else { INK() };
+                let ink = if held(p) { on_accent(CYAN()) } else if black(p) { white(0.95) } else { INK() };
                 let width = if black(p) { KEYS_W * 0.6 } else { KEYS_W };
                 labels.push(text(name.clone()).font(TINY).color(ink).truncate().max_w(width - 4.0).absolute(2.0, y - 1.0));
             }
-            None if key_names && p.is_multiple_of(12) && f.row >= 8.0 => labels.push(text(note_name(p)).font(TINY).color(INK()).absolute(KEYS_W - 28.0, y - 1.0)),
+            None if key_names && p.is_multiple_of(12) && height >= 8.0 => labels.push(text(note_name(p)).font(TINY).color(INK()).absolute(KEYS_W - 28.0, y - 1.0)),
             None => {}
         }
     }
@@ -3032,7 +3036,7 @@ pub fn view(s: &State) -> El {
     let selected = &selected[..];
     let f = frame(s, item, [w, h]);
     let track = s.project.track(r.track);
-    let mut through: Vec<String> = track.map(|t| t.fx.iter().filter(|f| !f.bypass && f.plays_notes()).map(|f| f.name.clone()).collect()).unwrap_or_default();
+    let mut through: Vec<String> = track.map(|t| daw_core::container::walk(&t.fx).filter(|f| !f.bypass && !f.offline && f.accepts_notes()).map(|f| f.name.clone()).collect()).unwrap_or_default();
     through.extend(track.and_then(|t| t.midi_out.as_ref()).map(|o| format!("{} ch {}", o.port, o.channel + 1)));
     let routing = if through.is_empty() { "No instrument or MIDI output: add one in the Track menu or the FX chain".to_string() } else { format!("Plays through {}", through.join(" and ")) };
     let header = toolbar(s, item, shown.len()).child(el().grow(1.0)).child(text(routing).font(TINY).color(FAINT()).truncate().min_w(0.0));

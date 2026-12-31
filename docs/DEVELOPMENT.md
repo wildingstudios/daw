@@ -97,7 +97,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 
 ## The built-in effects as plugins
 
-The `daw-plugins` crate exports all built-in effects, including Tuner, through a single CLAP library and a single VST3 bundle. Both formats use the same Rust catalog and audio processors as DAW. Integration tests load the plugins in DAW and compare their output with the corresponding built-ins.
+The `daw-plugins` crate exports the built-in audio effects, including Tuner, through a single CLAP library and a single VST3 bundle. Both formats use the same Rust catalog and audio processors as DAW. Visual Sampler and Video FX use a separate video catalogue in the DAW. Integration tests load the plugins in DAW and compare their output with the corresponding built-ins.
 
 Enable **External sidechain** on effects that need a separate key signal. Amp and Cab load your own models and impulse responses. The app provides additional features such as EQ matching, presets and modulation. Plugin exports support CLAP and VST3 only.
 
@@ -114,7 +114,7 @@ To publish manually, run `gh workflow run release.yml --ref main -f package=rele
 | Windows x64 and arm64 | `daw.exe` itself, with its icon built in; run it from anywhere | Windows signing step |
 | macOS arm64 | Open the versioned `.dmg` and drag `daw.app` onto the **Applications** shortcut. The app name stays the same across versions. | macOS bundle step |
 | Linux x64 and arm64 | `.AppImage` carrying the libraries a distribution may lack, with its menu entry and icon on the file | Linux packaging step using linuxdeploy |
-| Every platform | `daw-plugins-…zip` holding `daw.vst3` and `daw.clap`, each with every built-in effect, and where to put them | Plugin archive step |
+| Every platform | `daw-plugins-…zip` holding `daw.vst3` and `daw.clap`, each with the built-in audio effects, and where to put them | Plugin archive step |
 
 The `.daw` file type, menu entry and icon are registered by the app itself (Preferences > General > Open .daw files with this app), so none of them need an installer; from an AppImage it registers the `.AppImage` file, not its temporary mount.
 

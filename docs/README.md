@@ -26,6 +26,7 @@
 | Route signals and build parallel chains | [Mixer](MIXER.md) · [FX Chain](FX.md) |
 | Find plugins and create sounds | [Plugin browser](PLUGINS.md) · [Effect editors](EFFECTS.md) · [Synthesizer](SYNTHESIZER.md) |
 | Inspect the master and diagnose dropouts | [Analyzer](ANALYZER.md) · [Performance](PERFORMANCE.md) |
+| Trigger images and videos from MIDI | [Visual Sampler and Video FX](VISUAL-SAMPLER.md) |
 | Finish a mix and export audio or video | [Mastering](MASTERING.md) · [Render](RENDER.md) |
 
 ## Reference

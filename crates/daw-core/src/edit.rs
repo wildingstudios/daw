@@ -1046,6 +1046,12 @@ impl Edit {
                 swap(p, id, |t| &mut t.parent, parent, |id, parent| Edit::Parent { id, parent })?
             }
             Edit::SetFx { owner, mut fx } => {
+                if crate::container::walk(&fx).any(|s| s.visual.as_ref().is_some_and(|r| {
+                    !r.valid() || owner.and_then(|id| p.track(id)).is_none()
+                        || s.instrument.is_some() || s.builtin.is_some() || s.plugin.is_some() || s.container.is_some()
+                })) {
+                    return Err(EditError::Invalid("Invalid video group, effect or note assignment".into()));
+                }
                 let chain = chain_mut(p, owner)?;
                 let mut next = crate::container::walk(chain).chain(crate::container::walk(&fx)).map(|s| s.id).max().unwrap_or(0) + 1;
                 crate::container::visit_mut(&mut fx, &mut |s| {
@@ -1055,10 +1061,10 @@ impl Edit {
                     }
                 });
                 crate::FxSlot::number(&mut fx);
-                let instrument = fx.iter().any(crate::FxSlot::plays_notes);
+                let instrument = crate::container::walk(&fx).any(crate::FxSlot::accepts_notes);
                 let was = std::mem::replace(chain, fx);
                 if instrument
-                    && !was.iter().any(crate::FxSlot::plays_notes)
+                    && !crate::container::walk(&was).any(crate::FxSlot::accepts_notes)
                     && let Some(t) = owner.and_then(|id| p.track_mut(id))
                     && t.input == Input::default()
                 {

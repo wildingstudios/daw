@@ -64,6 +64,7 @@
 | FX > Input FX… | `track-input-fx` |
 | FX > Add instrument > Synthesizer | `inst-synth` |
 | FX > Add instrument > Sampler | `inst-sampler` |
+| FX > Add instrument > Visual Sampler | `inst-visual` |
 | FX > Bypass all FX | `fx-bypass-all` |
 | FX > Remove all FX | `fx-clear` |
 | FX > Chain oversampling > Off | `fx-oversample-off` |

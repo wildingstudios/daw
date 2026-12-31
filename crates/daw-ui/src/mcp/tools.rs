@@ -86,7 +86,8 @@ fn make() -> Vec<Tool> {
         tool("file", "New project, open or save a project file, or render the project to a WAV file or, with a .mp4, .mov, .mkv, .avi or .webm path, a video with the timeline's pictures (a .gif one without sound).", file),
         tool("render", "Render as the Render dialog does: the whole project, the loop, a time range, a custom range, each region (or each one overlapping a range, `regions_in`), from each marker to the next, or the selected items as a file, the master mix and stems of chosen tracks (`stem_sound`: through_master soloed through the master, track for each track's output after its fader and pan in one pass, or raw for just the items with no effects, fader, pan, sends or automation; `mono_media` writes a stem of only mono audio as mono; `one_file` puts the stems in one multichannel WAV, FLAC or AIFF), as WAV, FLAC, AIFF, MP3, AAC, Ogg Vorbis, Opus or video (MP4, MOV, MKV, AVI, WebM, MPEG-1, MPEG-2 TS, FLV or GIF; `video` sets its size, frame rate, codec: H.264, Motion JPEG, FFV1, ProRes, VP8, VP9, GIF, MPEG-4 (XviD), DV, Huffyuv, MPEG-1, MPEG-2, FLV1 or AV1, its bit rate or, for H.264, AV1 and Motion JPEG, the quality factor, the sound's codec (`audio`: AAC, MP3, MP2, AC3, 16 or 24-bit PCM, 32-bit float, Vorbis, Opus or none) and bit rate (`audio_kbps`), and a GIF's `gif_low_bits` and `gif_transparency`). Set the sample rate, mono or every channel of a wide master (`all_channels`), tail, fades, normalizing (peak, true peak, LUFS-I, loudest short-term or momentary, RMS; only down; one gain for every file), a true peak limit, dither and noise shaping, tags, WAV cues from markers and regions, adding the files to the project, keeping existing files, or a dry run that only measures. `matrix` renders the region render matrix instead: for each region, the master and tracks its `render` list ticks (set with edit SetRegions). `path` names the files and may hold the wildcards ($project $track $tracknumber $folders $region $regionnumber $marker $item $itemnumber $filenumber $timelineorder $start $length $tempo $timesignature $format $samplerate $date $time $year $month $day and more; a `/` makes folders), cased by how the wildcard is written, with `[01]` padding, `[<N]` limits and `<XY>` replacing; stems and regions add their names after a dash when it doesn't place them. Runs in the background unless `wait` is set, which also answers with each file's levels; get_state's `rendering` says when it's busy and `render_progress` how far it has got, its peak and samples over 0 dB; the `render-pause` and `render-stop` commands pause it and stop it with the queue behind it. A render asked for while another runs, or with `queue` set, joins the render queue (get_state's `render_queue`), each with the project as it was then.", render),
         tool("render_queue", "Run the render queue (each render after the last, after any running now), clear it, or take one render out by its index from 0.", render_queue),
-        tool("add_effect", format!("Add an effect to a track's chain, or the master's with no track: a built-in ({}) or an installed plugin from the plugins tool. Default placement is after the final mix. To place it elsewhere, give one of `beside` (a parallel lane), `before_split`, `after_mix`, `on_cable` or `branch_from`. See fx_graph for slots and lanes.", Builtin::KINDS.join(", ")), add_effect),
+        tool("video_rack", "Read or replace the Visual Sampler or Video FX rack in a track FX slot by stable id. Returns the effect catalogue and parameter ids for automation. Keep existing group and effect ids, allocate new ones from next_id and advance it.", video_rack),
+        tool("add_effect", format!("Add an effect to a track's chain, or the master's with no track: a built-in ({}, Synthesizer, Sampler, Visual Sampler, Video FX) or an installed plugin from the plugins tool. Default placement is after the final mix. To place it elsewhere, give one of `beside` (a parallel lane), `before_split`, `after_mix`, `on_cable` or `branch_from`. See fx_graph for slots and lanes.", Builtin::KINDS.join(", ")), add_effect),
         tool("capture", "Capture a block (a built-in or a plugin) as a neural model: play a test signal through it offline, train a NAM WaveNet on what comes back, keep the .nam with this person's captures, and put an Amp playing it straight after the block, which is bypassed so the two can be compared (one undo step). Sweep up to 8 knobs for a model that learns to turn them: by parameter name (or a built-in's index, a plugin's id from plugin_params): five settings across a knob's range, every position of a switch, unless values are given. All combinations are played up to passes of them (25 unless given); past that, that many in which every knob visits each of its settings evenly. A switch is a knob whose values are its positions. Each setting plays the whole signal, so the capture is that many times seconds long. Distortion and overdrive pedals capture as well as amps: pass gear pedal. Give di files of real playing for the model to learn and be judged on real playing rather than strings made here. Runs in the background: start, then status until it says done, or cancel. Bigger sizes sound closer and train slower. With whole_chain, the chain from its start through the block is captured as one model (a full rig: pedals, amp and cab), every block of it bypassed beside the Amp afterwards; a chain with a Cab is called an amp and cab (or pedal, amp and cab) capture, so its Amp knows the cab is baked in.", capture),
         tool("models", "The model library the Amp's Library button shows: the user's NAM captures and those in their added folders, grouped by gear (amp, pedal, rig for an amp with its cab, studio, other: from each file's gear_type, or the folder it sits in). list (matching `query` by name, gear or file), load one by `path` or name into the Amp in `slot` (one undo step; its knobs start where the file says, and a rig's capture bypasses the cab after it), rescan the folders, or set `folders` (this machine's own) and rescan.", models),
         tool("capture_hardware", "Capture real gear patched between an output and an input of the audio device (a reamp loop): check (play a 1 kHz test tone at level_db and report the level that comes back: its peak and RMS in dBFS and whether it's silent, low, good or clipping), start (the level check, refusing a silent or clipping return and warning on a low one, then time the round trip with a sweep, play the capture signal through the gear, line what comes back up by the round trip and train a NAM WaveNet on it, played afterwards in the Amp in `slot`, or a new Amp at the end of the chain), status or cancel. Channels count from 0. The signal peaks at level_db (0 dBFS when left out), so set the reamp box or the gear's input for that. Runs on the open device in the background: start, then status until it says done. Set the knobs on the gear before starting; each capture is one setting of them.", capture_hardware),
@@ -203,7 +204,7 @@ fn get_state(s: &mut State, a: GetState, _: &mut Ctx) -> Result<Value, String> {
                 "armed": t.armed,
                 "monitor": t.monitor,
                 "take_lanes": t.lanes,
-                "instruments": t.fx.iter().enumerate().filter(|(_, f)| f.plays_notes()).map(|(slot, f)| json!({ "slot": slot, "name": f.name })).collect::<Vec<_>>(),
+                "instruments": t.fx.iter().enumerate().filter(|(_, f)| f.accepts_notes()).map(|(slot, f)| json!({ "slot": slot, "name": f.name })).collect::<Vec<_>>(),
                 "sends": t.sends,
                 "items": t.items.iter().enumerate().map(|(index, i)| json!({
                     "index": index,
@@ -1490,11 +1491,68 @@ pub struct PluginPick {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct VideoRack {
+    track: u64,
+    /// The FX id returned by get_state or add_effect.
+    fx: u32,
+    /// Omit to read the current rack. Changes form one undo step.
+    #[serde(default)]
+    rack: Option<daw_core::fx::visual::Rack>,
+    /// Enable and show or disable and hide one video parameter lane, retaining its points. Send separately from rack.
+    #[serde(default)]
+    automation: Option<VideoAutomation>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct VideoAutomation {
+    /// The param id in an automation target returned by video_rack.
+    param: u32,
+    enabled: bool,
+}
+
+fn video_rack(s: &mut State, a: VideoRack, _: &mut Ctx) -> Result<Value, String> {
+    let id = one_track(s, a.track)?;
+    if let Some(change) = a.automation {
+        if a.rack.is_some() { return Err("Send automation separately from rack".into()); }
+        s.video_automation(id, daw_core::Target::Param { fx: a.fx, param: change.param }, change.enabled)?;
+    }
+    let mut fx = s.project.track(id).unwrap().fx.clone();
+    let rack = daw_core::container::find_mut(&mut fx, a.fx).and_then(|f| f.visual.as_deref_mut()).ok_or("No video rack at this FX id")?;
+    if let Some(new) = a.rack {
+        if new.sampler != rack.sampler || new.next_id < rack.next_id || !new.valid() {
+            return Err("Invalid video rack or reused id".into());
+        }
+        *rack = new;
+        s.try_edit("Video rack", Edit::SetFx { owner: Some(id), fx }).map_err(|e| e.to_string())?;
+    }
+    let rack = daw_core::container::find(&s.project.track(id).unwrap().fx, a.fx).and_then(|f| f.visual.as_ref()).ok_or("No video rack")?;
+    let catalog: Vec<_> = daw_core::fx::visual::Kind::ALL
+        .iter()
+        .map(|kind| {
+            let params: Vec<_> = kind.params().iter().map(|p| json!({"name":p.name,"min":p.min,"max":p.max,"default":p.default})).collect();
+            json!({"kind":kind,"name":kind.name(),"parameters":params})
+        })
+        .collect();
+    let lanes = &s.project.track(id).unwrap().automation;
+    let targets: Vec<_> = rack
+        .effects
+        .iter()
+        .flat_map(|e| {
+            (0..e.kind.params().len()).map(move |i| {
+                let target = daw_core::Target::Param { fx: a.fx, param: e.param(i) };
+                json!({"name":rack.label(e,i),"target":target,"enabled":lanes.iter().any(|l| l.target == target && !l.off)})
+            })
+        })
+        .collect();
+    Ok(json!({"rack":rack,"catalog":catalog,"automation":targets}))
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct AddEffect {
     /// The track; leave out for the master.
     #[serde(default)]
     track: Option<u64>,
-    /// A built-in effect's kind, or a built-in instrument's: Synthesizer or Sampler.
+    /// Built-in effect or instrument name, including Visual Sampler and Video FX.
     #[serde(default)]
     kind: Option<String>,
     #[serde(default)]
@@ -1571,7 +1629,10 @@ fn put_effect(s: &mut State, owner: Option<TrackId>, kind: Option<String>, plugi
             s.add_instrument(id, &kind);
         }
         (Some(kind), None) => {
-            if !Builtin::KINDS.contains(&kind.as_str()) {
+            if kind == daw_core::fx::visual::VIDEO_FX && owner.is_none() {
+                return Err("Video FX needs a track".into());
+            }
+            if kind != daw_core::fx::visual::VIDEO_FX && !Builtin::KINDS.contains(&kind.as_str()) {
                 return Err(format!("no built-in {kind:?}; there are {}", Builtin::KINDS.join(", ")));
             }
             s.add_fx(owner, &kind);

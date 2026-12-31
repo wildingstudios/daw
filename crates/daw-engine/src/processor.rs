@@ -1125,6 +1125,7 @@ pub(crate) struct Ports {
     pub midi_in: rtrb::Consumer<LiveMidi>,
     pub midi_rec: rtrb::Producer<(i64, u32, [u8; 3])>,
     pub live_rec: rtrb::Producer<Captured>,
+    pub visual: rtrb::Producer<LiveMidi>,
     pub midi_out: rtrb::Producer<OutMidi>,
     pub printed: rtrb::Producer<crate::record::Wet>,
 }
@@ -1184,6 +1185,7 @@ pub struct Processor {
     midi_in: rtrb::Consumer<LiveMidi>,
     midi_rec: rtrb::Producer<(i64, u32, [u8; 3])>,
     live_rec: rtrb::Producer<Captured>,
+    visual: rtrb::Producer<LiveMidi>,
     midi_out: rtrb::Producer<OutMidi>,
     /// Frames processed since the stream started.
     clock: i64,
@@ -1274,7 +1276,7 @@ struct Scrub {
 
 impl Processor {
     pub(crate) fn new(graph: Box<Graph>, ports: Ports, shared: Arc<Shared>, sample_rate: f32, live_channels: usize) -> Self {
-        let Ports { commands, garbage, feed, taps, watch_taps, other_taps, input, midi_in, midi_rec, live_rec, midi_out, printed } = ports;
+        let Ports { commands, garbage, feed, taps, watch_taps, other_taps, input, midi_in, midi_rec, live_rec, visual, midi_out, printed } = ports;
         let direct_used = out_used(&graph);
         Self {
             graph,
@@ -1317,6 +1319,7 @@ impl Processor {
             midi_in,
             midi_rec,
             live_rec,
+            visual,
             midi_out,
             clock: 0,
             out_delay: 0,
@@ -1480,6 +1483,9 @@ impl Processor {
         let capture = self.shared.capture_track.load(Ordering::Relaxed);
         while let Ok(m) = self.midi_in.pop() {
             let kind = m.message[0] & 0xF0;
+            if matches!(kind, 0x80 | 0x90) || (kind == 0xB0 && matches!(m.message[1], 120 | 123)) {
+                let _ = self.visual.push(m);
+            }
             if capture != 0 && (m.track == 0 || m.track == capture) && matches!(kind, 0x80 | 0x90) {
                 let _ = self.live_rec.push(Captured { clock: self.clock, live: m.track == 0, message: m.message, beats: self.graph.tempo.qn_at(self.pos as f64 / self.graph.sample_rate), playing: self.playing });
             }

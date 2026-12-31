@@ -91,6 +91,8 @@ pub struct FxSlot {
     /// The settings of a built-in effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub builtin: Option<crate::fx::Builtin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visual: Option<Box<crate::fx::visual::Rack>>,
     /// The external plugin, for every format but the built-ins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin: Option<crate::plugin::PluginRef>,
@@ -173,7 +175,7 @@ pub struct FxSlot {
 
 impl FxSlot {
     fn empty(name: String, format: PluginFormat) -> Self {
-        FxSlot { id: 0, name, format, bypass: false, builtin: None, plugin: None, sidechain: None, modulation: Default::default(), impulse: None, model: None, instrument: None, key_pair: 0, inputs: Vec::new(), out: false, wet: 1.0, preset: String::new(), mods: Vec::new(), out_chans: None, out_gain_db: 0.0, pins: None, oversample: crate::fx::Oversampling::Off, container_oversample: crate::fx::Oversampling::Off, container: None, offline: false, auto_bypass: false, embed_tcp: false, track_controls: Vec::new(), embed_mcp: false }
+        FxSlot { id: 0, name, format, bypass: false, builtin: None, visual: None, plugin: None, sidechain: None, modulation: Default::default(), impulse: None, model: None, instrument: None, key_pair: 0, inputs: Vec::new(), out: false, wet: 1.0, preset: String::new(), mods: Vec::new(), out_chans: None, out_gain_db: 0.0, pins: None, oversample: crate::fx::Oversampling::Off, container_oversample: crate::fx::Oversampling::Off, container: None, offline: false, auto_bypass: false, embed_tcp: false, track_controls: Vec::new(), embed_mcp: false }
     }
 
     pub(crate) fn empty_named(name: &str) -> Self {
@@ -184,12 +186,21 @@ impl FxSlot {
         FxSlot { builtin: Some(b), ..Self::empty(b.kind().into(), PluginFormat::Builtin) }
     }
 
+    pub fn visual(sampler: bool) -> Self {
+        let rack = crate::fx::visual::Rack::new(sampler);
+        Self { visual: Some(Box::new(rack)), ..Self::empty(if sampler { crate::fx::visual::SAMPLER } else { crate::fx::visual::VIDEO_FX }.into(), PluginFormat::Builtin) }
+    }
+
     pub fn instrument(i: crate::instrument::Instrument) -> Self {
         let name = i.name().into();
         FxSlot { instrument: Some(i), ..Self::empty(name, PluginFormat::Builtin) }
     }
 
-    /// Whether it plays MIDI: a built-in instrument or an instrument plugin.
+    pub fn accepts_notes(&self) -> bool {
+        self.plays_notes() || self.visual.as_ref().is_some_and(|rack| rack.sampler)
+    }
+
+    /// Whether it plays MIDI through the audio engine.
     pub fn plays_notes(&self) -> bool {
         self.instrument.is_some() || self.plugin.as_ref().is_some_and(|p| p.instrument)
     }
@@ -3144,7 +3155,7 @@ impl Project {
     /// Whether the track plays MIDI: through an instrument in its chain or an external MIDI port.
     /// Armed tracks that do record MIDI rather than audio.
     pub fn plays_midi(&self, id: TrackId) -> bool {
-        self.track(id).is_some_and(|t| t.midi_out.is_some() || t.fx.iter().any(FxSlot::plays_notes))
+        self.track(id).is_some_and(|t| t.midi_out.is_some() || crate::container::walk(&t.fx).any(FxSlot::accepts_notes))
     }
 
     pub fn is_folder(&self, id: TrackId) -> bool {
@@ -3294,7 +3305,7 @@ impl Project {
 
     /// Whether each track's pictures show, by index: not when it's muted, nor inside a muted
     /// folder or silenced by another track's solo when the project's video settings say so.
-    fn shows_video(&self) -> Vec<bool> {
+    pub fn shows_video(&self) -> Vec<bool> {
         let r = self.routing();
         let solo = (self.video.solo_hides && self.tracks.iter().any(|t| t.solo)).then(|| crate::mix::audible_all(&r));
         let muted = |id: TrackId| self.track(id).is_some_and(|t| t.mute);
@@ -3305,9 +3316,10 @@ impl Project {
             .collect()
     }
 
-    /// Every picture file on the timeline: images, and videos by `is_video`.
+    /// Images and videos from timeline items and visual sampler groups.
     pub fn pictures(&self, is_video: impl Fn(&std::path::Path) -> bool) -> impl Iterator<Item = &std::path::Path> {
         self.tracks.iter().flat_map(|t| &t.items).filter_map(move |i| i.image_path().or_else(|| i.audio_path().filter(|p| is_video(p))))
+            .chain(self.tracks.iter().flat_map(|t| crate::container::walk(&t.fx)).filter_map(|s| s.visual.as_ref()).flat_map(|v| &v.groups).flat_map(|g| &g.files).map(|p| p.as_path()))
     }
 
     /// Every file the engine decodes: audio, video, samples, impulse responses and renders,
@@ -3324,7 +3336,7 @@ impl Project {
 }
 
 /// The picture `t` shows at `secs`, from its latest item there that plays.
-fn picture_on<'a>(t: &'a Track, secs: f64, is_video: &impl Fn(&std::path::Path) -> bool) -> Option<(&'a std::path::Path, f64)> {
+pub fn picture_on<'a>(t: &'a Track, secs: f64, is_video: &impl Fn(&std::path::Path) -> bool) -> Option<(&'a std::path::Path, f64)> {
     t.items.iter().rev().filter(|i| t.plays(i) && secs >= i.position && secs < i.end()).find_map(|i| match i.image_path() {
         Some(p) => Some((p, 0.0)),
         None => i.audio_path().filter(|p| is_video(p)).map(|p| (p, i.warp().map_or(i.time_to_take(secs), |w| w.source_at(i.time_to_take(secs))))),

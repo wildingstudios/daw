@@ -65,7 +65,19 @@ fn control_values(p: &Project, edit: &Edit, preview: Option<&Recorder>) -> Vec<(
                 None => &p.master.fx,
             };
             let mut out = Vec::new();
-            for slot in fx {
+            for slot in daw_core::container::walk(fx) {
+                if let Some(rack) = &slot.visual
+                    && let Some(before) = daw_core::container::find(old, slot.id).and_then(|s|s.visual.as_ref())
+                {
+                    for e in &rack.effects {
+                        let Some(prev) = before.effects.iter().find(|x| x.id == e.id && x.kind == e.kind) else { continue };
+                        for i in 0..e.kind.params().len() {
+                            if e.get(i) != prev.get(i) {
+                                out.push((*owner, Target::Param { fx: slot.id, param: e.param(i) }, e.get(i) as f64));
+                            }
+                        }
+                    }
+                }
                 let (Some(new), Some(was)) = (slot.builtin.as_ref(), old.iter().find(|o| o.id == slot.id).and_then(|o| o.builtin.as_ref())) else { continue };
                 for i in 0..new.params().len() {
                     if let (Some(v), Some(w)) = (new.get(i), was.get(i))

@@ -50,6 +50,14 @@ impl State {
 
     /// Add a built-in instrument to the end of track `id`'s chain, as any effect is added.
     pub fn add_instrument(&mut self, id: TrackId, kind: &str) {
+        if kind == daw_core::fx::visual::SAMPLER {
+            if self.project.track(id).is_some() {
+                self.add_slot(Some(id), "Add Visual Sampler", FxSlot::visual(true));
+                self.fx_master = false;
+                self.selected = Some(id);
+            }
+            return;
+        }
         let i = if kind == "Sampler" { Instrument::Sampler(Default::default()) } else { Instrument::Synthesizer(Default::default()) };
         self.add_slot(Some(id), &format!("Add {}", i.name()), FxSlot::instrument(i));
         self.fx_master = false;

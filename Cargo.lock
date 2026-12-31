@@ -1213,6 +1213,7 @@ dependencies = [
  "ffmpeg-sys-next",
  "hound",
  "mp3lame-sys",
+ "png",
  "rubato",
  "rustfft",
  "symphonia",

@@ -410,6 +410,38 @@ mod tests {
     }
 
     #[test]
+    fn visual_rack_maps_notes_and_exposes_automation_and_undo() {
+        let mut s = State::new();
+        s.add_track();
+        let id = s.project.tracks[0].id.0;
+        assert!(!call(&mut s, "add_effect", json!({"track":id,"kind":"Visual Sampler"})).0);
+        let fx = s.project.tracks[0].fx[0].id;
+        let (err, body) = call(&mut s, "video_rack", json!({"track":id,"fx":fx}));
+        assert!(!err, "{body}");
+        let mut rack = serde_json::from_str::<Value>(&body).unwrap()["rack"].clone();
+        rack["groups"][0]["notes"] = json!([60, 62]);
+        rack["effects"] = json!([{"id":2,"kind":"Opacity","scope":{"Group":1},"values":[1.,1.,0.8]}]);
+        rack["next_id"] = json!(3);
+        let (err, body) = call(&mut s, "video_rack", json!({"track":id,"fx":fx,"rack":rack}));
+        assert!(!err, "{body}");
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["automation"].as_array().unwrap().len(), 3);
+        assert_eq!(s.project.tracks[0].fx[0].visual.as_ref().unwrap().groups[0].notes, [60, 62]);
+        let toggle = |enabled| json!({"track":id,"fx":fx,"automation":{"param":34,"enabled":enabled}});
+        for on in [true, false] {
+            let (err, body) = call(&mut s, "video_rack", toggle(on));
+            assert!(!err, "{body}");
+            assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["automation"][2]["enabled"], on);
+            assert_eq!(s.project.tracks[0].show_automation, on);
+        }
+        assert!(call(&mut s, "video_rack", json!({"track":id,"fx":fx,"automation":{"param":999,"enabled":true}})).0);
+        assert!(!call(&mut s, "undo", json!({})).0);
+        assert!(!call(&mut s, "undo", json!({})).0);
+        assert!(s.project.tracks[0].automation.is_empty());
+        assert!(!call(&mut s, "undo", json!({})).0);
+        assert_eq!(s.project.tracks[0].fx[0].visual.as_ref().unwrap().groups[0].notes, [60]);
+    }
+
+    #[test]
     fn built_in_effect_parameters_are_read_and_set_by_name_and_undo() {
         let mut s = State::new();
         assert!(!call(&mut s, "command", json!({ "id": "add-track" })).0);

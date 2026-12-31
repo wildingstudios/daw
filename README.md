@@ -8,6 +8,8 @@
 | --- | --- | --- |
 | [![Parallel effects](docs/images/fx-parallel-window.png)](docs/images/fx-parallel-window.png) | [![Master signal analysis](docs/images/analyzer.png)](docs/images/analyzer.png) | [![Illustrative DSP load by track](docs/images/performance.png)](docs/images/performance.png) |
 
+[![Visual Sampler and its MIDI assignments](docs/images/visual-sampler.png)](docs/VISUAL-SAMPLER.md)
+
 [All screenshots](docs/GALLERY.md) · [User guides](docs/README.md) · [Build instructions](docs/DEVELOPMENT.md) · [Project plan](docs/PLAN.md)
 
 ## Try the demo
@@ -20,6 +22,7 @@
 - **Edit** clips in the [arranger](docs/ARRANGER.md), tighten performances with [Auto Edit](docs/AUTO-EDIT.md) and tune vocals with [Correction](docs/CORRECTION.md).
 - **Compose** in the [piano roll](docs/MIDI.md) and shape sounds with the [synthesizer](docs/SYNTHESIZER.md).
 - **Mix** with [routing and sends](docs/MIXER.md), [automation](docs/AUTOMATION.md), [built-in effects](docs/EFFECTS.md) and [external plugins](docs/PLUGINS.md).
+- **Trigger visuals** from MIDI notes or automate [video effects on a track](docs/VISUAL-SAMPLER.md).
 - **Deliver** a [master](docs/MASTERING.md) and [render audio or video](docs/RENDER.md).
 
 ## Build from source

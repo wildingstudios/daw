@@ -16,6 +16,9 @@ Open an image at 2560 × 1440 or follow its guide. The arrangement uses the [dem
 | [Parallel FX](images/fx-parallel-window.png) | [FX Chain](FX.md) |
 | [Mastering](images/mastering.png) | [Mastering](MASTERING.md) |
 | [Piano roll](images/midi-expression.png) | [MIDI editor](MIDI.md) |
+| [Visual Sampler playing a MIDI note](images/visual-sampler.png) | [Visual Sampler and Video FX](VISUAL-SAMPLER.md) |
+| [Effects inside Visual Sampler](images/visual-sampler-fx.png) | [Visual Sampler and Video FX](VISUAL-SAMPLER.md) |
+| [Track video effects](images/video-fx.png) | [Visual Sampler and Video FX](VISUAL-SAMPLER.md) |
 | [Synthesizer](images/synthesizer.png) | [Synthesizer](SYNTHESIZER.md) |
 | [Modulation matrix](images/synthesizer-matrix.png) | [Synthesizer](SYNTHESIZER.md) |
 | [Automation](images/automation.png) | [Automation](AUTOMATION.md) |

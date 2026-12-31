@@ -266,7 +266,7 @@ Dropping a modulation source on a dot modulates its frequency.
 
 </details>
 
-Any built-in effect can be modulated (the Synthesizer has its own matrix). The row under its display holds Controls and the effect's modulation sources; + Modulation adds an LFO, envelope, follower, MIDI source, XY pad or slider, up to 16. Drag a source onto any dial to modulate it: a ring outside the dial shows how far it can move it and a dot where it is now.
+Built-in audio effects can be modulated (the Synthesizer has its own matrix). The row under its display holds Controls and the effect's modulation sources; + Modulation adds an LFO, envelope, follower, MIDI source, XY pad or slider, up to 16. Drag a source onto any dial to modulate it: a ring outside the dial shows how far it can move it and a dot where it is now.
 
 Clicking a source shows its settings in place of the cards. The LFO has up to 16 steps drawn by dragging, each with its own curve, glide and random, runs free or synced from 16 bars to 1/64, and restarts on notes or legato. The envelope runs delay, attack, decay, sustain, hold and release with curves, triggered by the sound passing a threshold, by the key or by notes.
 
@@ -295,6 +295,8 @@ In an empty Amp, choose **Load capture** to open a NAM model. In an empty Cab, c
 Load your own `.nam` file in Amp and a cabinet impulse response in Cab. Cab starts empty and passes audio through until you select an impulse or enable the synthetic cabinet. Neither the app nor the plugin packages include amp captures or cabinet impulses. The Amp library searches your models and the folders you add.
 
 Capture turns a block, a chain of blocks or real gear into a NAM model. Real gear is patched between an output and an input of the audio device: the Amp's Capture gear… checks the level, times the loop and plays the signal through it. `docs/CAPTURING.md` walks through it.
+
+See [Visual Sampler and Video FX](VISUAL-SAMPLER.md) for video processing and automation.
 
 See [Tuner](TUNER.md) for pitch measurement and [Synthesizer](SYNTHESIZER.md) for sound design.
 

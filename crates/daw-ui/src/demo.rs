@@ -414,3 +414,98 @@ pub(crate) fn daw(s: &mut State) {
     }
     s.dock = crate::app::Dock::Mixer;
 }
+
+#[cfg(any(test, debug_assertions))]
+pub fn png(path: &std::path::Path, width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 3]) -> Result<(), png::EncodingError> {
+    let mut rgb = Vec::with_capacity((width * height * 3) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            rgb.extend_from_slice(&pixel(x, y));
+        }
+    }
+    let mut encoder = png::Encoder::new(std::fs::File::create(path)?, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.write_header()?.write_image_data(&rgb)
+}
+
+#[cfg(debug_assertions)]
+pub fn visual(s: &mut State, sampler: bool) {
+    use daw_core::fx::visual::{Kind, Order, Scope};
+    items(s);
+    s.add_track();
+    let track = s.selected.unwrap();
+    let mut slot = daw_core::FxSlot::visual(sampler);
+    let rack = slot.visual.as_mut().unwrap();
+    if sampler {
+        let palette = [
+            ([10, 30, 78], [47, 214, 180]),
+            ([28, 15, 70], [255, 119, 93]),
+            ([21, 32, 82], [87, 172, 242]),
+            ([63, 21, 85], [235, 148, 250]),
+            ([14, 38, 68], [253, 178, 63]),
+            ([16, 20, 48], [101, 125, 254]),
+        ];
+        let names = ["Tide", "Flare", "Blue hour", "Phase", "Helix", "Orbit"];
+        let files: Vec<_> = palette
+            .into_iter()
+            .enumerate()
+            .map(|(k, (a, b))| {
+                let file = std::env::temp_dir().join(format!("daw-visual-{}.png", names[k]));
+                let _ = png(&file, 256, 144, |x, y| {
+                    let (u, v) = (x as f32 / 144. - 0.88, y as f32 / 144. - 0.5);
+                    let rad = u.hypot(v);
+                    let pattern = match k {
+                        0 => v * 32. + (u * 5.).sin() * 2. + u * 6.,
+                        1 => rad * 34. + u.atan2(v) * 6.,
+                        2 => (u + v) * 29. + (v * 8.).sin(),
+                        3 => (v + 0.23 * (u * 6.).cos()) * 40.,
+                        4 => u.atan2(v) * 12. + rad * 23.,
+                        _ => rad * 41.,
+                    };
+                    let blend = (0.5 + 0.5 * pattern.sin()).powf(0.8) * (1.15 - rad * 0.6);
+                    std::array::from_fn(|i| (a[i] as f32 * (1. - blend) + b[i] as f32 * blend) as u8)
+                });
+                s.thumbs.prime(&file);
+                file
+            })
+            .collect();
+        let a = rack.groups[0].id;
+        let b = rack.add_group();
+        let c = rack.add_group();
+        let d = rack.add_group();
+        for (g, (name, position, notes, range)) in rack.groups.iter_mut().zip([
+            ("Waves", [8, 8], vec![60, 62, 64], 0..3),
+            ("Pulse", [198, 6], vec![65], 3..4),
+            ("Tunnel", [88, 134], vec![67, 69], 4..6),
+            ("Orbit", [354, 104], vec![71], 5..6),
+        ]) {
+            g.name = name.into();
+            g.position = position;
+            g.notes = notes;
+            g.files = files[range].to_vec();
+        }
+        rack.groups[2].order = Order::Shuffle;
+        rack.add_effect(Scope::Note(62), Kind::Glow);
+        rack.add_effect(Scope::Output, Kind::Grade);
+        rack.add_effect(Scope::Output, Kind::Vignette);
+        for (id, kind) in [(a, Kind::PanZoom), (a, Kind::Grade), (b, Kind::Glow), (c, Kind::Wave), (d, Kind::Vignette)] {
+            rack.add_effect(Scope::Group(id), kind);
+        }
+    } else {
+        for kind in [Kind::Crop, Kind::PanZoom, Kind::Grade, Kind::Vignette] {
+            rack.add_effect(Scope::Track, kind);
+        }
+    }
+    s.add_slot(Some(track), "Visuals", slot);
+    if sampler {
+        let notes = [60, 62, 65, 67].into_iter().enumerate().map(|(i, pitch)| daw_core::Note {
+            start: i as f64 * 4., length: 3., pitch, velocity: 100, release_velocity: 0, id: 0, muted: false, channel: 0,
+        }).collect();
+        s.project.track_mut(track).unwrap().items.push(daw_core::Item::midi(0., 8., notes));
+        s.project.assign_item_ids();
+        s.cursor = 2.5;
+        s.playing = true;
+        s.video.follow(&s.project, s.cursor, true, false);
+    }
+    s.dock = crate::app::Dock::Fx;
+}

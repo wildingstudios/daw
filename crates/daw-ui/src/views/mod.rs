@@ -1,4 +1,5 @@
 pub mod about;
+pub mod visual;
 pub mod clip_record;
 pub mod actions;
 pub mod arrange;

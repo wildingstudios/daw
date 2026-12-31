@@ -28,9 +28,9 @@ pub(super) fn controls(s: &State, owner: Option<TrackId>, slot: usize) -> El {
             s.routing_page = [0, 0];
         });
     row().key("fx-insert-tools").gap(6.).center_y()
-        .child(super::fx_preset::button(s, owner, slot))
-        .child(super::fx_param::button(s, owner, slot))
-        .child(route).child(wet)
+        .children(f.visual.is_none().then(|| super::fx_preset::button(s, owner, slot)))
+        .children(f.visual.is_none().then(|| super::fx_param::button(s, owner, slot)))
+        .children(f.visual.is_none().then_some(route)).child(wet)
         .child(blocks::power_switch("fx-insert-power".into(), f, 28.)
             .on_press(move |s: &mut State| blocks::toggle_bypass(s, owner, slot)))
 }

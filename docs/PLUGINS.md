@@ -2,6 +2,8 @@
 
 Click **FX** on an empty track to search for its first effect. When a chain exists, **FX** opens the chain and **+ Add** opens the same search. Right-click **FX** to show its chain. Ctrl-click toggles bypass and Alt-click clears the chain.
 
+On a track, search for [Visual Sampler or Video FX](VISUAL-SAMPLER.md) to add one of the DAW’s video devices.
+
 ![FX browser in DAW](images/fx-picker.png)
 
 <details>

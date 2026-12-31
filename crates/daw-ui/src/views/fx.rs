@@ -412,6 +412,12 @@ impl State {
     }
 
     pub fn add_fx(&mut self, owner: Option<TrackId>, kind: &str) {
+        if kind == daw_core::fx::visual::VIDEO_FX {
+            if owner.is_some_and(|id| self.project.track(id).is_some()) {
+                self.add_slot(owner, "Add Video FX", FxSlot::visual(false));
+            }
+            return;
+        }
         let Some(b) = Builtin::new(kind) else { return };
         let mut slot = FxSlot::builtin(b);
         if let Some(w) = self.fx_chrome.store.as_ref().and_then(|st| st.default_for(kind)) {
@@ -624,6 +630,9 @@ pub(crate) fn editor(s: &State, owner: Option<TrackId>, focus: Option<usize>) ->
             .child(text(hint).font(SMALL).color(FAINT()).wrap());
     };
     let Some(f) = s.chain(owner).get(k) else { return el() };
+    if let (Some(rack), Some(track)) = (&f.visual, owner) {
+        return super::visual::view(s, track, f.id, rack);
+    }
     if let (Some(i), Some(track)) = (&f.instrument, owner) {
         let at = super::instrument::Inst { track, slot: k };
         let viewport = col().key("fx-editor").grow(1.0).min_w(0.0).min_h(0.0);
@@ -732,7 +741,8 @@ pub(crate) fn panel_for(s: &State, owner: Option<TrackId>) -> El {
     };
     let floating = s.chains.get(owner);
     let [width, room] = floating.map_or_else(|| s.lives.fx_panel.get(), |w| w.panel_size.get());
-    let single = width > 0. && width < 620.;
+    let sampler = focus.and_then(|i| s.chain(owner).get(i)).and_then(|f| f.visual.as_ref()).is_some_and(|r| r.sampler);
+    let single = sampler || width > 0. && width < 620.;
     let graph = single && (focus.is_none() || s.chains.compact_graph.contains(&owner));
     let switch = single.then(|| text_button("fx-pane-toggle", if graph { "Editor" } else { "Chain" }, Some(CYAN()))
         .help(if graph { "Return to the selected effect" } else { "Show the signal path and add effects" })

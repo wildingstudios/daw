@@ -158,6 +158,7 @@ impl State {
     }
 
     pub fn stop(&mut self) {
+        self.video.clear_notes();
         if self.is_recording() {
             return self.stop_record();
         }

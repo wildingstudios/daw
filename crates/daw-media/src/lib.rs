@@ -6,6 +6,7 @@ mod peaks;
 mod pool;
 mod lossy;
 pub mod video;
+pub mod visual;
 mod write;
 mod encode;
 

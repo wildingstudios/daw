@@ -829,6 +829,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn visual_devices_stay_out_of_the_clap_and_vst3_catalogue() {
+        use daw_core::fx::visual::{SAMPLER, VIDEO_FX};
+        for name in [SAMPLER, VIDEO_FX] {
+            assert!(Builtin::new(name).is_none());
+            assert!(kinds().iter().all(|k| k.default.kind() != name));
+        }
+    }
+
+    #[test]
     fn all_builtins_are_exported() {
         let mut ids = std::collections::HashSet::new();
         assert_eq!(kinds().len(), Builtin::KINDS.len());

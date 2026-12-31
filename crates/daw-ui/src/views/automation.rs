@@ -13,9 +13,17 @@ pub const ADD_H: f32 = 30.0;
 /// How many of a plugin's parameters the add menu lists.
 const MAX_PARAMS: usize = 256;
 
+fn video_parameter(t: &Track, target: Target) -> bool {
+    matches!(target, Target::Param { fx, .. } if daw_core::container::find(&t.fx, fx).is_some_and(|f| f.visual.is_some()))
+}
+
+fn visible(t: &Track, lane: &Lane) -> bool {
+    !lane.off || !video_parameter(t, lane.target)
+}
+
 /// How much taller a track is for its automation lanes.
 pub fn height(t: &Track) -> f32 {
-    if t.show_automation { (t.automation.len() + enveloped(t).count()) as f32 * LANE_H + ADD_H } else { 0.0 }
+    if t.show_automation { (t.automation.iter().filter(|l| visible(t, l)).count() + enveloped(t).count()) as f32 * LANE_H + ADD_H } else { 0.0 }
 }
 
 /// How much taller the master's row is for its automation lanes.
@@ -71,6 +79,10 @@ impl State {
             let p = *b.params().get(param as usize)?;
             let name = super::amp::capture_knob(slot, param as usize).map_or_else(|| p.name.into(), |k| k.name);
             return Some(ParamInfo { fx: slot.name.clone(), name, min: p.min as f64, max: p.max as f64, value: b.get(param as usize)? as f64, builtin: Some(p) });
+        }
+        if let Some(rack) = &slot.visual {
+            let (e, i, p) = rack.parameter(param)?;
+            return Some(ParamInfo { fx: slot.name.clone(), name: rack.label(e, i), min: p.min as f64, max: p.max as f64, value: e.get(i) as f64, builtin: Some(p) });
         }
         let key = slot.plugin.as_ref()?.instance;
         let p = self.engine.as_ref()?.plugin_ref(key)?;
@@ -230,9 +242,32 @@ impl State {
         self.edit("Automation", Edit::lanes(id.into(), lanes));
     }
 
+    pub(crate) fn video_automation(&mut self, id: TrackId, target: Target, enabled: bool) -> Result<(), String> {
+        let track = self.project.track(id).ok_or("Unknown track")?;
+        let Target::Param { fx, param } = target else { return Err("Expected a video parameter".into()) };
+        daw_core::container::find(&track.fx, fx).and_then(|f| f.visual.as_ref()).and_then(|r| r.parameter(param)).ok_or("Unknown video parameter")?;
+        let mut lanes = track.automation.clone();
+        match lanes.iter_mut().find(|l| l.target == target) {
+            Some(lane) => lane.off = !enabled,
+            None if enabled => lanes.push(Lane::new(target)),
+            None => return Ok(()),
+        }
+        let show = enabled || track.show_automation && (lanes.iter().any(|l| visible(track, l)) || enveloped(track).next().is_some());
+        let mut steps = Vec::new();
+        if lanes != track.automation { steps.push(Edit::SetAutomation { id, lanes }); }
+        if show != track.show_automation { steps.push(Edit::ShowAutomation { id, on: show }); }
+        if steps.is_empty() { return Ok(()); }
+        let label = if enabled { "Enable video automation" } else { "Disable video automation" };
+        self.try_edit(label, Edit::Batch(steps)).map_err(|e| e.to_string())
+    }
+
     /// Add a lane for `target` to a track or the master and show its lanes.
     pub fn add_lane(&mut self, id: impl Into<Owner>, target: Target) {
         let id = id.into();
+        if let Some(track) = id.and_then(|id| self.project.track(id)).filter(|t| video_parameter(t, target)) {
+            if let Err(e) = self.video_automation(track.id, target, true) { self.notice = Some(e); }
+            return;
+        }
         let Some(mut lanes) = self.project.lanes(id).filter(|_| self.project.automates(id, target)).map(<[_]>::to_vec) else { return };
         if !lanes.iter().any(|l| l.target == target) {
             let mut lane = Lane::new(target);
@@ -312,17 +347,20 @@ fn add_menu(s: &State, t: &Track) -> PopupMenu {
 }
 
 fn fx_menu(s: &State, mut m: PopupMenu, slots: &[daw_core::FxSlot], lanes: &[Lane]) -> PopupMenu {
-    let has = |target| lanes.iter().any(|l| l.target == target);
     if !slots.is_empty() { m = m.separator(); }
-    for slot in slots {
+    for slot in daw_core::container::walk(slots) {
         let params: Vec<(u32, String)> = match (&slot.builtin, &slot.plugin) {
             (Some(b), _) => b.params().iter().enumerate().map(|(i, p)| (i as u32, p.name.to_string())).collect(),
             (None, Some(r)) => s.engine.as_ref().and_then(|e| e.plugin_ref(r.instance)).map(|p| p.params().iter().filter(|i| !i.hidden).take(MAX_PARAMS).map(|i| (i.id, i.name.clone())).collect()).unwrap_or_default(),
-            _ => Vec::new(),
+            _ => slot.visual.as_ref().map(|r| {
+                r.effects.iter().flat_map(|e| (0..e.kind.params().len()).map(move |i| (e.param(i), r.label(e, i)))).collect()
+            }).unwrap_or_default(),
         };
         let mut sub = PopupMenu::new();
         for (param, name) in &params {
-            sub = sub.item(PopupItem::new(format!("auto-{}-{param}", slot.id), name.clone()).checked(has(Target::Param { fx: slot.id, param: *param })));
+            let target = Target::Param { fx: slot.id, param: *param };
+            let active = lanes.iter().any(|l| l.target == target && (slot.visual.is_none() || !l.off));
+            sub = sub.item(PopupItem::new(format!("auto-{}-{param}", slot.id), name.clone()).checked(active));
         }
         if params.is_empty() {
             sub = sub.item(PopupItem::new("auto-none", "No parameters to automate").enabled(false));
@@ -391,9 +429,11 @@ pub fn master_rows(s: &State, panel: f32, width: f32) -> Vec<El> {
 /// A row for each of an owner's lanes: its head with its off and remove buttons, then its curve.
 fn lanes(s: &State, owner: Owner, lanes: &[Lane], color: rune_ui::Color, panel: f32, width: f32) -> Vec<El> {
     let key = owner_key(owner);
+    let track = owner.and_then(|id| s.project.track(id));
     lanes
         .iter()
         .enumerate()
+        .filter(|(_, l)| track.is_none_or(|t| visible(t, l)))
         .map(|(i, l)| {
             let off = l.off;
             let head = lane_head(panel, color.alpha(if off { 0.3 } else { 0.9 }), s.lane_name(owner, l.target), if off { FAINT() } else { TEXT() })

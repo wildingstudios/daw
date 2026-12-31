@@ -2,6 +2,8 @@
 
 Use **Master track → Global automation override** to put every track and the master in one mode temporarily. The automation buttons show the effective mode. Right-click one to turn off the override. The previous modes stay in the project. Opening a different project resets the override and the Touch return time.
 
+Click **A** beside a [video effect](VISUAL-SAMPLER.md#apply-video-effects) control to enable and show its lane on the track. Click it again to disable and hide the lane. The effect uses its manual value until you restore the lane. Its points and automation items are preserved. The track header’s **A** shows or hides the lanes without changing playback.
+
 ![Automation in DAW](images/automation.png)
 
 <details>

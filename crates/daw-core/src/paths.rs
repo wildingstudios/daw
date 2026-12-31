@@ -79,7 +79,7 @@ macro_rules! walkers {
         }
 
         pub fn $slot<'a>(s: &'a $($m)? FxSlot, f: &mut dyn FnMut(Kind, &'a $($m)? PathBuf)) {
-            let FxSlot { impulse, model, instrument, plugin: _, id: _, name: _, format: _, bypass: _, builtin: _, sidechain: _, modulation: _, key_pair: _, inputs: _, out: _, wet: _, preset: _, mods: _, out_chans: _, out_gain_db: _, pins: _, oversample: _, container_oversample: _, container, offline: _, auto_bypass: _, embed_tcp: _, track_controls: _, embed_mcp: _ } = s;
+            let FxSlot { impulse, model, instrument, visual, plugin: _, id: _, name: _, format: _, bypass: _, builtin: _, sidechain: _, modulation: _, key_pair: _, inputs: _, out: _, wet: _, preset: _, mods: _, out_chans: _, out_gain_db: _, pins: _, oversample: _, container_oversample: _, container, offline: _, auto_bypass: _, embed_tcp: _, track_controls: _, embed_mcp: _ } = s;
             if let Some(c) = container {
                 for x in & $($m)? c.fx {
                     $slot(x, f);
@@ -90,6 +90,13 @@ macro_rules! walkers {
             }
             if let Some(path) = model {
                 f(Kind::Model, path);
+            }
+            if let Some(rack) = visual {
+                for group in & $($m)? rack.groups {
+                    for path in & $($m)? group.files {
+                        f(Kind::Picture, path);
+                    }
+                }
             }
             match instrument {
                 Some(Instrument::Synthesizer(synth)) => {
@@ -442,6 +449,9 @@ pub(crate) mod tests {
         slot.impulse = Some(next("impulse"));
         slot.model = Some(next("model"));
         t.fx.push(slot);
+        let mut visual = FxSlot::visual(true);
+        visual.visual.as_mut().unwrap().groups[0].files = vec![next("picture").with_extension("png"), next("picture").with_extension("mp4")];
+        t.fx.push(visual);
         t.input_fx.push(FxSlot::instrument(Instrument::Sampler(sampler)));
         let mut item = Item::audio(next("audio"), 0.0, 1.0);
         let mut take_fx = FxSlot::builtin(crate::fx::Builtin::new("Convolution").unwrap());

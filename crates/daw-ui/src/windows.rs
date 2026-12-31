@@ -127,7 +127,7 @@ impl State {
 
     /// Whether the Video panel is showing, docked or in its window.
     pub fn video_shown(&self) -> bool {
-        self.panel_shown(Panel::Video)
+        self.panel_shown(Panel::Video) || self.edges.showing(Panel::Video)
     }
 
     /// Size a floating Video window to the picture it shows when the option is on, as the

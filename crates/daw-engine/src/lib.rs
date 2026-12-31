@@ -87,6 +87,7 @@ pub struct Engine {
     controllers_out: rtrb::Consumer<[u8; 3]>,
     midi_rec: rtrb::Consumer<(i64, u32, [u8; 3])>,
     live_rec: rtrb::Consumer<processor::Captured>,
+    visual: rtrb::Consumer<LiveMidi>,
     midi_taken: Vec<(i64, u32, [u8; 3])>,
     midi_ports: Vec<midir::MidiInputConnection<()>>,
     midi_names: Vec<String>,
@@ -324,11 +325,12 @@ fn parts(project: &Project, info: DeviceInfo) -> Parts {
     let places = graph::Places::of(&graph);
     let (midi_tx, midi_in) = rtrb::RingBuffer::new(1024);
     let (rec_tx, midi_rec) = rtrb::RingBuffer::new(8192);
+    let (visual_tx, visual) = rtrb::RingBuffer::new(4096);
     let (live_tx, live_rec) = rtrb::RingBuffer::new(2048);
     let (out_tx, out_rx) = rtrb::RingBuffer::new(16384);
     let (cc_tx, cc_rx) = rtrb::RingBuffer::new(1024);
     let (wet_tx, wet_rx) = rtrb::RingBuffer::new(info.sample_rate as usize * 4 / record::WET_FRAMES);
-    let ports = processor::Ports { commands: rx, garbage: gc_tx, feed: feed_in, taps: taps_tx, watch_taps: watch_tx, other_taps: other_tx, input: mix_rx, midi_in, midi_rec: rec_tx, live_rec: live_tx, midi_out: out_tx, printed: wet_tx };
+    let ports = processor::Ports { commands: rx, garbage: gc_tx, feed: feed_in, taps: taps_tx, watch_taps: watch_tx, other_taps: other_tx, input: mix_rx, midi_in, midi_rec: rec_tx, live_rec: live_tx, visual: visual_tx, midi_out: out_tx, printed: wet_tx };
     let processor = Processor::new(graph, ports, shared.clone(), info.sample_rate as f32, if info.host == "Offline" { 0 } else { info.channels as usize });
     let (reamp, ends) = reamp::rings();
     let capture = Some(record::Capture::new(shared.clone(), disk_tx, mix_tx, ends));
@@ -360,6 +362,7 @@ fn parts(project: &Project, info: DeviceInfo) -> Parts {
         controllers_out: cc_rx,
         midi_rec,
         live_rec,
+        visual,
         midi_taken: Vec::new(),
         midi_ports: Vec::new(),
         midi_names: Vec::new(),
@@ -1516,6 +1519,15 @@ impl Engine {
     /// The MIDI input ports being listened to.
     pub fn midi_inputs(&self) -> &[String] {
         &self.midi_names
+    }
+
+    /// A full queue may have lost releases. Clear any held visuals before resuming.
+    pub fn visual_midi(&mut self, mut receive: impl FnMut(LiveMidi)) -> bool {
+        let overflow = self.visual.slots() == 4096;
+        while let Ok(m) = self.visual.pop() {
+            if !overflow { receive(m); }
+        }
+        overflow
     }
 
     /// Play a MIDI message on one track's instrument, as the piano roll's keys do.
@@ -4311,6 +4323,22 @@ mod stream_tests {
             if from < 1. { wanted.insert(0, (0, [0x92, 60, 97])); }
             assert_eq!(events, wanted, "start at {from}");
         }
+    }
+
+    #[test]
+    fn visual_midi_receives_notes_even_without_an_audio_instrument() {
+        let mut project = Project::default();
+        let mut track = project.new_track();
+        track.fx.push(daw_core::FxSlot::visual(true));
+        let id = track.id;
+        project.tracks.push(track);
+        let (mut engine, mut processor) = Engine::offline(&project, 48_000);
+        engine.send_midi(id, [0x90, 60, 100]);
+        engine.send_midi(id, [0x80, 60, 0]);
+        assert!(run(&mut processor, 128).iter().all(|x| *x == 0.));
+        let mut events = Vec::new();
+        assert!(!engine.visual_midi(|m| events.push((m.track, m.message))));
+        assert_eq!(events, [(id.0, [0x90,60,100]), (id.0, [0x80,60,0])]);
     }
 
     #[test]

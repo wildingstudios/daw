@@ -501,7 +501,7 @@ pub fn track_menu(s: &State) -> PopupMenu {
     let auto_mode = PopupMenu::picker(daw_core::Mode::ALL.map(|m| (format!("auto-mode-{}", m.label().to_lowercase()), m.label().to_string())), &format!("auto-mode-{}", track.map_or(daw_core::Mode::Read, |t| t.auto_mode).label().to_lowercase()));
     let fx = PopupMenu::new()
         .item(item("track-input-fx", "Input FX…").enabled(has).checked(track.is_some_and(|t| !t.input_fx.is_empty())))
-        .submenu_enabled("Add instrument", PopupMenu::new().item(item("inst-synth", "Synthesizer")).item(item("inst-sampler", "Sampler")), has)
+        .submenu_enabled("Add instrument", PopupMenu::new().item(item("inst-synth", "Synthesizer")).item(item("inst-sampler", "Sampler")).item(item("inst-visual", "Visual Sampler")), has)
         .separator()
         .item(item("fx-bypass-all", "Bypass all FX").enabled(track.is_some_and(|t| !t.fx.is_empty())).checked(track.is_some_and(|t| t.fx_bypass)))
         .item(item("fx-clear", "Remove all FX").enabled(track.is_some_and(|t| !t.fx.is_empty())))
@@ -1722,6 +1722,7 @@ impl Cmd {
             m if m.starts_with("auto-mode-") => Cmd::AutoMode(daw_core::Mode::ALL.into_iter().find(|x| x.label().eq_ignore_ascii_case(&m[10..]))?),
             "inst-synth" => Cmd::Instrument("Synthesizer"),
             "inst-sampler" => Cmd::Instrument("Sampler"),
+            "inst-visual" => Cmd::Instrument(daw_core::fx::visual::SAMPLER),
             "recent-clear" => Cmd::RecentClear,
             r if r.starts_with("clip-shine-") => Cmd::ClipShine(r[11..].parse().ok()?),
             r if r.starts_with("recent-max-") => Cmd::RecentMax(r[11..].parse().ok()?),

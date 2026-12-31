@@ -638,6 +638,21 @@ mod tests {
     }
 
     #[test]
+    fn video_follows_the_playhead_while_previewing_an_unpinned_dock() {
+        let mut s = State::new();
+        s.settings.panels_in_windows = Some(true);
+        s.dock_at(Dock::Video, Edge::Bottom);
+        s.set_edge_pinned(Edge::Bottom, false);
+        assert!(!s.video_shown());
+        s.edges.pending = Some((Edge::Bottom, Instant::now()));
+        assert!(poll(&mut s, &mut Tx::default()));
+        assert!(s.video_shown());
+        s.edges.leave = Some(Instant::now());
+        assert!(poll(&mut s, &mut Tx::default()));
+        assert!(!s.video_shown());
+    }
+
+    #[test]
     fn hover_previews_do_not_reflow_the_workspace_and_pin_only_on_request() {
         for (edge, trigger) in [(Edge::Left, "browser-show"), (Edge::Right, "perf-show"), (Edge::Bottom, "mixer-show")] {
             let mut s = State::new();

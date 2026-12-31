@@ -33,76 +33,134 @@ impl Look {
     }
 }
 
+mod routing;
+use daw_media::Image;
+use routing::{Layer, Live, Timeline};
+
+#[derive(Clone, PartialEq)]
 struct Want {
-    path: PathBuf,
-    secs: f64,
+    layers: Vec<Layer>,
     look: Look,
 }
 
-/// The picture `frames` shows at `secs` as the Video panel draws it: at its own size, or, when
-/// the project resizes to its preferred size, in a black frame of that shape (up to
-/// [`MONITOR_MAX`]) placed as a render places it, as the video window shows it.
-fn monitor_image(frames: &mut Frames, secs: f64, look: Look) -> Option<daw_media::Image> {
-    frames.smooth = look.smooth;
-    let Some(((bw, bh), _)) = look.resize else { return frames.at(secs, largest(&frames.info)) };
-    let canvas = if bw <= MONITOR_MAX.0 && bh <= MONITOR_MAX.1 { (bw.max(2), bh.max(2)) } else { daw_media::fit(bw as f32 / bh.max(1) as f32, MONITOR_MAX) };
-    let (x0, y0, w, h) = daw_core::video::place(frames.info.aspect() as f64, canvas, true, look.resize);
-    let img = frames.at_size(secs, (w, h))?;
-    let row = canvas.0 as usize * 4;
-    let mut rgba = [0, 0, 0, 255].repeat(canvas.0 as usize * canvas.1 as usize);
-    let src = img.width as usize * 4;
-    for y in 0..img.height as usize {
-        let at = (y0 as usize + y) * row + x0 as usize * 4;
-        rgba[at..at + src].copy_from_slice(&img.rgba[y * src..(y + 1) * src]);
-    }
-    Some(daw_media::Image { width: canvas.0, height: canvas.1, rgba })
+type Decoders = HashMap<PathBuf, Option<Frames>>;
+#[derive(Clone, Copy)]
+struct Canvas {
+    size: (u32, u32),
+    par: f64,
+    keep: bool,
+    transparent: bool,
 }
 
-/// The Video panel's picture.
+fn decode(open: &mut Decoders, want: &Want, mut canvas: Option<Canvas>) -> Option<Image> {
+    let mut composite: Option<Image> = None;
+    for layer in &want.layers {
+        if open.len() >= 16 && !open.contains_key(&layer.path) {
+            open.retain(|p, _| want.layers.iter().any(|l| l.path == *p));
+        }
+        let Some(frames) = open.entry(layer.path.clone()).or_insert_with(|| Frames::open(&layer.path).ok()) else { continue };
+        frames.smooth = want.look.smooth;
+        let secs = if layer.sampler && frames.info.secs > 0. { layer.secs.rem_euclid(frames.info.secs) } else { layer.secs };
+        let target = *canvas.get_or_insert_with(|| {
+            let size = match want.look.resize {
+                None => daw_media::fit(frames.info.aspect(), largest(&frames.info)),
+                Some(((w, h), _)) if w <= MONITOR_MAX.0 && h <= MONITOR_MAX.1 => (w.max(2), h.max(2)),
+                Some(((w, h), _)) => daw_media::fit(w as f32 / h.max(1) as f32, MONITOR_MAX),
+            };
+            Canvas { size, par: 1., keep: true, transparent: false }
+        });
+        let (x0, y0, w, h) = daw_core::video::place(frames.info.aspect() as f64 / target.par, target.size, target.keep, want.look.resize);
+        let Some(mut img) = frames.at_size(secs, (w, h)) else { continue };
+        daw_media::visual::process(&mut img, &layer.stack);
+        if target.size != (img.width, img.height) {
+            let (width, height) = target.size;
+            let clear = target.transparent || layer.stack.iter().any(|fx| fx.kind == daw_core::fx::visual::Kind::Opacity);
+            let mut rgba = [0, 0, 0, if clear { 0 } else { 255 }].repeat(width as usize * height as usize);
+            for (y, row) in img.rgba.chunks_exact(img.width as usize * 4).enumerate() {
+                let at = ((y0 as usize + y) * width as usize + x0 as usize) * 4;
+                rgba[at..at + row.len()].copy_from_slice(row);
+            }
+            img = Image { width, height, rgba };
+        }
+        if let Some(top) = &mut composite {
+            for (a, b) in top.rgba.as_chunks_mut::<4>().0.iter_mut().zip(img.rgba.as_chunks::<4>().0) {
+                if a[3] == 255 || b[3] == 0 {
+                    continue;
+                }
+                if a[3] == 0 {
+                    *a = *b;
+                    continue;
+                }
+                let front = a[3] as u32 * 255;
+                let back = (255 - a[3] as u32) * b[3] as u32;
+                let sum = front + back;
+                for i in 0..3 {
+                    a[i] = ((a[i] as u32 * front + b[i] as u32 * back + sum / 2) / sum) as u8;
+                }
+                a[3] = ((sum + 127) / 255) as u8;
+            }
+        } else {
+            composite = Some(img)
+        }
+        if want.layers.len() == 1 || composite.as_ref()?.rgba.iter().skip(3).step_by(4).all(|&a| a == 255) {
+            break;
+        }
+    }
+    composite
+}
+
 pub struct Monitor {
     pub pixels: Pixels,
     want: Arc<(Mutex<Option<Want>>, Condvar)>,
-    last: Option<(PathBuf, i64, Look)>,
-    /// The file and time showing, if any.
+    last: Option<Want>,
+    live: Live,
+    timeline: Option<Timeline>,
     pub showing: Option<(PathBuf, f64)>,
-    /// The picture size a floating Video window was last fitted to.
     pub fitted: Option<(u32, u32)>,
 }
 
 impl Default for Monitor {
     fn default() -> Self {
-        Monitor { pixels: Pixels::new(), want: Arc::default(), last: None, showing: None, fitted: None }
+        Monitor { pixels: Pixels::new(), want: Arc::default(), last: None, showing: None, fitted: None, live: Live::default(), timeline: None }
     }
 }
 
 impl Monitor {
-    /// Show the picture at `secs` on the timeline. Returns whether what's showing changed from
-    /// a picture to none or back.
-    pub fn follow(&mut self, project: &Project, secs: f64) -> bool {
-        let at = project.picture_at(secs, is_video).map(|(p, t)| (p.to_path_buf(), t));
-        let changed = at.is_some() != self.showing.is_some();
-        self.showing = at.clone();
-        let Some((path, t)) = at else {
-            self.last = None;
+    pub fn follow(&mut self, project: &Project, secs: f64, playing: bool, visible: bool) -> bool {
+        if !playing && !visible && self.timeline.is_none() {
+            return false;
+        }
+        let timeline = self.timeline.get_or_insert_with(|| Timeline::new(project));
+        let keys_changed = timeline.sync_keys(secs, playing);
+        if !visible {
+            return keys_changed;
+        }
+        let mut layers = timeline.layers(project, secs, playing, &self.live);
+        let changed = keys_changed || layers.is_empty() != self.showing.is_none();
+        self.showing = layers.first().map(|l| (l.path.clone(), l.secs));
+        if layers.is_empty() {
+            if self.last.take().is_some() {
+                self.want.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+            }
             return changed;
-        };
-        let look = Look::of(project);
-        let key = (path.clone(), (t * 240.0) as i64, look);
-        if self.last.as_ref() != Some(&key) {
-            self.last = Some(key);
+        }
+        for layer in &mut layers {
+            layer.secs = (layer.secs * 240.).floor() / 240.;
+        }
+        let next = Want { layers, look: Look::of(project) };
+        if self.last.as_ref() != Some(&next) {
+            self.last = Some(next.clone());
             self.start();
-            *self.want.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(Want { path, secs: t, look });
+            *self.want.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(next);
             self.want.1.notify_one();
         }
         changed
     }
 
-    /// Show the picture at `secs` now, decoding it on this thread: for headless scenes.
     pub fn show_now(&mut self, project: &Project, secs: f64) {
-        self.showing = project.picture_at(secs, is_video).map(|(p, t)| (p.to_path_buf(), t));
-        if let Some((path, t)) = &self.showing
-            && let Some(img) = Frames::open(path).ok().and_then(|mut f| monitor_image(&mut f, *t, Look::of(project)))
-        {
+        let layers = Timeline::new(project).layers(project, secs, true, &self.live);
+        self.showing = layers.first().map(|l| (l.path.clone(), l.secs));
+        if let Some(img) = decode(&mut Decoders::new(), &Want { layers, look: Look::of(project) }, None) {
             self.pixels.set(img.width, img.height, img.rgba);
         }
     }
@@ -113,7 +171,7 @@ impl Monitor {
         }
         let (want, pixels) = (self.want.clone(), self.pixels.clone());
         let _ = std::thread::Builder::new().name("video".into()).spawn(move || {
-            let mut open: Option<(PathBuf, Frames)> = None;
+            let mut open = Decoders::new();
             loop {
                 let next = {
                     let mut w = want.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -122,13 +180,14 @@ impl Monitor {
                     }
                     w.take().expect("waited for it")
                 };
-                if open.as_ref().is_none_or(|(p, _)| *p != next.path) {
-                    open = Frames::open(&next.path).ok().map(|f| (next.path.clone(), f));
+                let image = decode(&mut open, &next, None);
+                if want.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|w| w.layers[0].path != next.layers[0].path) {
+                    continue;
                 }
-                if let Some((_, frames)) = open.as_mut()
-                    && let Some(img) = monitor_image(frames, next.secs, next.look)
-                {
+                if let Some(img) = image {
                     pixels.set(img.width, img.height, img.rgba);
+                } else {
+                    pixels.set(1, 1, vec![0, 0, 0, 255]);
                 }
             }
         });
@@ -211,6 +270,10 @@ impl Thumbs {
 fn strip(path: &Path) -> Option<Strip> {
     let mut frames = Frames::open(path).ok()?;
     let info = frames.info;
+    if daw_media::is_image(path) {
+        let img = frames.at(0., (512, THUMB_H))?;
+        return Some(Strip { info, step: 1., frames: vec![Pixels::from_rgba(img.width, img.height, img.rgba)] });
+    }
     let secs = if info.secs > 0.0 { info.secs } else { 1.0 };
     let step = (secs / 240.0).max(0.5);
     let count = ((secs / step).ceil() as usize).max(1);
@@ -248,27 +311,35 @@ pub fn render(project: &Project, video: &VideoSpec, rate: u32, audio: &[f32], pa
         gif_low_bits: video.gif_low_bits,
         gif_transparency: video.gif_transparency,
     };
-    let smooth = project.video.smooth;
+    let timeline = Timeline::new(project);
+    let live = Live::default();
+    let look = Look { smooth: project.video.smooth, resize };
+    let alpha = video.codec == daw_core::video::VideoCodec::Gif && video.gif_transparency;
+    let canvas = Canvas { size, par, keep: video.keep_aspect, transparent: alpha };
     daw_media::write_video(
         path,
         rate,
         audio,
         out,
         |t, buf| {
-            let Some((file, secs)) = project.picture_at(start + t, is_video) else { return };
-            if !open.contains_key(file) {
-                open.insert(file.to_path_buf(), Frames::open(file).ok().map(|mut f| {
-                    f.smooth = smooth;
-                    f
-                }));
+            let layers = timeline.layers(project, start + t, true, &live);
+            if layers.is_empty() {
+                return;
             }
-            let Some(Some(frames)) = open.get_mut(file) else { return };
-            let (x0, y0, w, h) = daw_core::video::place(frames.info.aspect() as f64 / par, size, video.keep_aspect, resize);
-            let Some(img) = frames.at_size(secs, (w, h)) else { return };
-            let (row, src) = (size.0 as usize * 4, img.width as usize * 4);
-            for y in 0..img.height as usize {
-                let at = (y0 as usize + y) * row + x0 as usize * 4;
-                buf[at..at + src].copy_from_slice(&img.rgba[y * src..(y + 1) * src]);
+            let want = Want { layers, look };
+            if let Some(img) = decode(&mut open, &want, Some(canvas)) {
+                buf.copy_from_slice(&img.rgba);
+                if !alpha && want.layers.iter().any(|l| l.sampler || !l.stack.is_empty()) {
+                    for pixel in buf.as_chunks_mut::<4>().0 {
+                        let alpha = pixel[3] as u16;
+                        if alpha != 255 {
+                            for v in &mut pixel[..3] {
+                                *v = ((*v as u16 * alpha + 127) / 255) as u8;
+                            }
+                            pixel[3] = 255;
+                        }
+                    }
+                }
             }
         },
         progress,
@@ -300,7 +371,7 @@ pub fn picture_info(path: &Path) -> Option<(u32, u32, Option<f64>)> {
 /// when there's no picture to take them from.
 pub fn video_from(project: &Project, cursor: f64, from: VideoFrom) -> Option<((u32, u32), Option<f64>)> {
     match from {
-        VideoFrom::Cursor => project.picture_at(cursor, is_video).and_then(|(p, _)| picture_info(p)).map(|(w, h, fps)| ((w, h), fps)),
+        VideoFrom::Cursor => Timeline::new(project).layers(project,cursor,true,&Live::default()).iter().find_map(|l|picture_info(&l.path)).map(|(w, h, fps)| ((w, h), fps)),
         VideoFrom::Project => Some((project.video.size.unwrap_or((0, 0)), Some(project.frame_rate.fps()))),
         VideoFrom::Timeline => {
             let mut seen = std::collections::HashSet::new();
@@ -352,6 +423,255 @@ mod tests {
 
     fn bluish(c: [u8; 3]) -> bool {
         c[2] > 170 && c[0] < 80
+    }
+
+    fn sampler(notes: Vec<daw_core::Note>, files: Vec<PathBuf>) -> Project {
+        let mut p = Project::default();
+        let mut track = p.new_track();
+        let mut slot = daw_core::FxSlot::visual(true);
+        slot.id = 4;
+        let rack = slot.visual.as_mut().unwrap();
+        rack.groups[0].files = files;
+        rack.assign(62, Some(1));
+        track.fx.push(slot);
+        track.items.push(Item::midi(0., 4., notes));
+        p.tracks.push(track);
+        p
+    }
+
+    #[test]
+    fn visual_notes_are_gated_and_chased_and_return_to_the_underlying_picture() {
+        use daw_core::{
+            Note,
+            fx::visual::{Kind, Scope},
+        };
+        let note = |pitch, start, length| Note { pitch, start, length, velocity: 100, release_velocity: 0, id: 0, muted: false, channel: 0 };
+        let mut p = sampler(vec![note(60, 1., 3.), note(62, 2., 1.), note(62, 5., 1.)], vec!["first.png".into(), "second.mp4".into()]);
+        let mut bg = p.new_track();
+        bg.items.push(Item::image("background.png", 0., 4.));
+        p.tracks.push(bg);
+        let t = &mut p.tracks[0];
+        let rack = t.fx[0].visual.as_mut().unwrap();
+        rack.add_effect(Scope::Note(62), Kind::Blur);
+        rack.add_effect(Scope::Group(1), Kind::Crop);
+        rack.add_effect(Scope::Output, Kind::Vignette);
+        rack.add_effect(Scope::Track, Kind::Glow);
+        let timeline = Timeline::new(&p);
+        let frame = |sec, playing| timeline.layers(&p, sec, playing, &Live::default()).remove(0);
+        assert_eq!(frame(0.2, true).path, Path::new("background.png"));
+        assert_eq!(frame(0.5, true).path, Path::new("first.png"));
+        let sample = frame(1.25, true);
+        assert_eq!(sample.path, Path::new("second.mp4"));
+        assert_eq!(sample.secs, 0.25);
+        assert_eq!(sample.stack.iter().map(|e| e.kind).collect::<Vec<_>>(), [Kind::Crop, Kind::Blur, Kind::Vignette, Kind::Glow]);
+        assert_eq!(frame(1.25, false).path, Path::new("background.png"));
+        assert_eq!(frame(1.5, true).path, Path::new("first.png"));
+        assert_eq!(frame(2., true).path, Path::new("background.png"));
+        assert_eq!(frame(2.75, true).path, Path::new("first.png"));
+        p.tracks[0].mute = true;
+        assert_eq!(timeline.layers(&p, 1., true, &Live::default())[0].path, Path::new("background.png"));
+    }
+
+    #[test]
+    fn visual_sampler_respects_track_order_for_live_and_timeline_notes_and_transparent_images() {
+        let dir = daw_core::scratch::path("visual-stacking");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (upper, sampler_image, lower) = (dir.join("upper.png"), dir.join("sampler.png"), dir.join("lower.png"));
+        let mut encoder = png::Encoder::new(std::fs::File::create(&upper).unwrap(), 16, 8);
+        encoder.set_color(png::ColorType::Rgba);
+        let row = [[255, 0, 0, 255].repeat(8), [255, 0, 0, 0].repeat(8)].concat();
+        encoder.write_header().unwrap().write_image_data(&row.repeat(8)).unwrap();
+        crate::demo::png(&sampler_image, 16, 8, |_, _| [0, 255, 0]).unwrap();
+        crate::demo::png(&lower, 16, 8, |_, _| [0, 0, 255]).unwrap();
+        let note = daw_core::Note { pitch: 60, start: 0., length: 2., velocity: 100, release_velocity: 0, id: 0, muted: false, channel: 0 };
+        let mut p = sampler(vec![note], vec![sampler_image.clone()]);
+        let track = p.tracks[0].id;
+        let mut top = p.new_track();
+        top.items.push(Item::image(&upper, 0., 2.));
+        p.tracks.insert(0, top);
+        let mut bottom = p.new_track();
+        bottom.items.push(Item::image(&lower, 0., 4.));
+        p.tracks.push(bottom);
+        let mut monitor = Monitor::default();
+        let midi = |velocity| daw_engine::LiveMidi { port: 0, track: track.0, message: [0x90, 60, velocity], wide_cents: 0, range: 0 };
+        let frame = |p: &Project, playing, live: &Live| {
+            let layers = Timeline::new(p).layers(p, 0.5, playing, live);
+            let want = Want { layers, look: Look::of(p) };
+            let img = decode(&mut Decoders::new(), &want, None).unwrap();
+            (img.rgba[..4].to_owned(), img.rgba[48..52].to_owned())
+        };
+        let (red, green, blue) = (vec![255, 0, 0, 255], vec![0, 255, 0, 255], vec![0, 0, 255, 255]);
+        assert_eq!(frame(&p, true, &monitor.live), (red.clone(), green.clone()));
+        assert!(monitor.midi(&p, midi(100)));
+        assert_eq!(frame(&p, false, &monitor.live), (red.clone(), green.clone()));
+        p.video.top_covers = false;
+        assert_eq!(frame(&p, true, &monitor.live), (blue.clone(), blue.clone()));
+        p.video.top_covers = true;
+        assert!(monitor.midi(&p, midi(0)));
+        assert_eq!(frame(&p, false, &monitor.live), (red, blue.clone()));
+        p.tracks[0].mute = true;
+        assert_eq!(frame(&p, true, &monitor.live), (green.clone(), green));
+        assert_eq!(frame(&p, false, &monitor.live), (blue.clone(), blue));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn visual_timeline_chords_light_all_pitches_and_ignore_unmapped_notes_for_output() {
+        let note = |pitch, start, length| daw_core::Note { pitch, start, length, velocity: 100, release_velocity: 0, id: 0, muted: false, channel: 0 };
+        let p = sampler(vec![note(60, 1., 3.), note(62, 2., 1.), note(61, 2., 3.)], vec!["red.png".into(), "blue.png".into()]);
+        let id = p.tracks[0].id;
+        let mut monitor = Monitor::default();
+        assert!(monitor.follow(&p, 1.25, true, false));
+        assert!(!monitor.follow(&p, 1.26, true, false));
+        for pitch in [60, 61, 62] {
+            assert!(monitor.held(id, 4, pitch));
+            assert!(!monitor.held(id, 5, pitch));
+        }
+        assert!(monitor.last.is_none());
+        assert_eq!(monitor.playing_file(id, 4, 1), Some(1));
+        let layers = monitor.timeline.as_ref().unwrap().layers(&p, 1.25, true, &monitor.live);
+        assert_eq!(layers[0].path, Path::new("blue.png"));
+        assert!(monitor.follow(&p, 1.5, true, false));
+        assert_eq!(monitor.playing_file(id, 4, 1), Some(0));
+        assert!(!monitor.held(id, 4, 62));
+        assert!(monitor.held(id, 4, 60));
+        assert!(monitor.follow(&p, 0., true, false));
+        assert!(!monitor.held(id, 4, 60));
+        assert!(monitor.follow(&p, 0.5, true, false));
+        assert!(monitor.follow(&p, 0.5, false, false));
+        assert!(!monitor.held(id, 4, 60));
+    }
+
+    #[test]
+    fn visual_midi_item_drives_the_editor_thumbnail_and_video_panel_during_playback() {
+        use crate::app::{Dock, State, tick};
+        use daw_core::{Note, fx::visual::SAMPLER};
+        let path = daw_core::scratch::path("visual-note.png");
+        crate::demo::png(&path, 160, 90, |_, _| [230, 20, 20]).unwrap();
+        assert_eq!(picture_info(&path), Some((160, 90, None)));
+        let mut s = State::new();
+        s.settings.panels_in_windows = Some(false);
+        s.settings.hide_dock = false;
+        s.add_track();
+        let id = s.selected.unwrap();
+        s.add_instrument(id, SAMPLER);
+        let slot = s.project.tracks[0].fx[0].id;
+        s.project.tracks[0].fx[0].visual.as_mut().unwrap().groups[0].files.push(path.clone());
+        let note = Note { pitch: 60, start: 1., length: 2., velocity: 100, release_velocity: 0, id: 0, muted: false, channel: 0 };
+        s.project.tracks[0].items.push(Item::midi(0., 4., vec![note]));
+        s.project.assign_item_ids();
+        let (engine, mut processor) = daw_engine::Engine::offline(&s.project, 48000);
+        s.engine = Some(engine);
+        s.sync();
+        s.dock = Dock::Fx;
+        s.thumbs.get(&path);
+        s.seek(1.);
+        s.play_stop();
+        let mut block = [0.; 512];
+        processor.process(&mut block, 2);
+        tick(&mut s, 0.1);
+        assert!(s.playing);
+        assert!(s.video.held(id, slot, 60));
+        assert!(!s.video_shown());
+        assert!(s.video.last.is_none());
+        s.dock = Dock::Video;
+        assert!(s.video_shown());
+        processor.process(&mut block, 2);
+        tick(&mut s, 0.2);
+        assert_eq!(s.video.showing.as_ref().unwrap().0, path);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while s.video.pixels.size().0 == 0 || s.thumbs.get(&path).is_none() {
+            assert!(std::time::Instant::now() < deadline, "missing panel image or thumbnail");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            s.thumbs.poll();
+        }
+        let thumbs = s.thumbs.get(&path).unwrap();
+        assert_eq!(thumbs.frames.len(), 1);
+        assert_eq!(thumbs.frames[0].size(), (170, 96));
+        assert_eq!(&thumbs.frames[0].rgba()[..4], &[230, 20, 20, 255]);
+        assert_eq!(s.video.pixels.size(), (160, 90));
+        assert_eq!(&s.video.pixels.rgba()[..4], &[230, 20, 20, 255]);
+        s.seek(1.75);
+        processor.process(&mut block, 2);
+        tick(&mut s, 0.3);
+        assert!(!s.video.held(id, slot, 60));
+        assert!(s.video.showing.is_none());
+        s.seek(0.75);
+        processor.process(&mut block, 2);
+        tick(&mut s, 0.4);
+        assert!(s.video.held(id, slot, 60));
+        s.stop();
+        processor.process(&mut block, 2);
+        tick(&mut s, 0.5);
+        assert!(!s.video.held(id, slot, 60));
+        assert!(s.video.showing.is_none());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn live_visual_notes_respect_channel_gate_and_panic() {
+        let mut p = sampler(vec![], vec!["a.png".into(), "b.png".into()]);
+        let t = &mut p.tracks[0];
+        let id = t.id;
+        t.armed = true;
+        t.input = daw_core::Input::Midi { device: None, channel: 1 };
+        let mut monitor = Monitor::default();
+        let midi = |message| daw_engine::LiveMidi { port: 1, track: 0, wide_cents: 0, range: 0, message };
+        assert!(!monitor.midi(&p, midi([0x91, 60, 100])));
+        assert!(monitor.midi(&p, midi([0x90, 60, 100])));
+        assert!(monitor.midi(&p, midi([0x90, 62, 100])));
+        assert!(monitor.held(id, 4, 62));
+        assert!(monitor.midi(&p, midi([0x90, 62, 0])));
+        assert!(monitor.held(id, 4, 60));
+        assert!(!monitor.held(id, 4, 62));
+        assert!(monitor.midi(&p, midi([0xb0, 123, 0])));
+        assert!(!monitor.held(id, 4, 60));
+        assert!(monitor.midi(&p, midi([0x90, 60, 100])));
+        p.tracks[0].armed = false;
+        monitor.invalidate(&p);
+        assert!(!monitor.held(id, 4, 60));
+    }
+
+    #[test]
+    fn visual_render_loops_the_clip_then_reveals_the_processed_background() {
+        use daw_core::{
+            Lane, Note, Point, Target,
+            fx::visual::{Kind, Scope},
+        };
+        let dir = daw_core::scratch::path("video-gate");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (blue, still, out) = (dir.join("blue.mp4"), dir.join("red.bmp"), dir.join("out.mp4"));
+        clip(&blue, (160, 90), 25, [20, 40, 230]);
+        crate::demo::bmp(&still, 160, 90, |_, _| [230, 20, 20]).unwrap();
+        let mut p =
+            sampler(vec![Note { pitch: 60, start: 1., length: 5., velocity: 100, release_velocity: 0, id: 0, muted: false, channel: 0 }], vec![blue]);
+        let mut bg = p.new_track();
+        bg.items.push(Item::image(&still, 0., 4.));
+        let mut slot = daw_core::FxSlot::visual(false);
+        slot.id = 2;
+        let rack = slot.visual.as_mut().unwrap();
+        rack.add_effect(Scope::Track, Kind::Invert);
+        let mut lane = Lane::new(Target::Param { fx: 2, param: rack.effects[0].param(1) });
+        lane.curve.insert(Point::new(0., 0.));
+        lane.curve.insert(Point::new(1., 0.));
+        lane.curve.insert(Point::new(3., 1.));
+        bg.automation.push(lane);
+        bg.fx.push(slot);
+        p.tracks.push(bg);
+        render(&p, &spec(160, 90, 25.), 48000, &vec![0.; 48000 * 8], &out, 0., |_| {}).unwrap();
+        let mut f = Frames::open(&out).unwrap();
+        assert!(reddish(at(&mut f, 0.24, 80, 45)));
+        assert!(bluish(at(&mut f, 2.8, 80, 45)));
+        let [r, g, b] = at(&mut f, 3.6, 80, 45);
+        assert!(r < 60 && g > 180 && b > 180);
+
+        let gif = dir.join("transparent.gif");
+        let spec = VideoSpec { codec: daw_core::video::VideoCodec::Gif, gif_transparency: true, ..spec(64, 64, 10.) };
+        render(&p, &spec, 48000, &vec![0.; 48000], &gif, 0., |_| {}).unwrap();
+        let img = Frames::open(&gif).unwrap().at_size(0.2, (64, 64)).unwrap();
+        assert_eq!(img.rgba[3], 0);
+        assert_eq!(img.rgba[(32 * 64 + 32) * 4 + 3], 255);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

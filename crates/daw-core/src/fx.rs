@@ -60,6 +60,7 @@ impl Default for AnalyzerSettings {
 }
 
 
+pub mod visual;
 mod amp;
 mod delay;
 mod filter;

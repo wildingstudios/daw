@@ -9,7 +9,9 @@ use rune_ui::{El, PayloadHover};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-pub const INSTRUMENTS: [&str; 2] = ["Synthesizer", "Sampler"];
+use daw_core::fx::visual::{SAMPLER, VIDEO_FX};
+
+pub const INSTRUMENTS: [&str; 3] = ["Synthesizer", "Sampler", SAMPLER];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -72,7 +74,7 @@ fn catalog_key(s: &State) -> u64 {
 
 fn list(s: &State) -> Vec<Device> {
     let builtin = |kind, name: &'static str, instrument| Device { kind, name: name.into(), vendor: "daw".into(), format: PluginFormat::Builtin, instrument, blocked: None };
-    let mut out: Vec<Device> = Builtin::KINDS.iter().map(|&k| builtin(Kind::Effect(k), k, false)).chain(INSTRUMENTS.iter().map(|&k| builtin(Kind::Instrument(k), k, true))).collect();
+    let mut out: Vec<Device> = Builtin::KINDS.into_iter().chain([VIDEO_FX]).map(|k| builtin(Kind::Effect(k), k, false)).chain(INSTRUMENTS.iter().map(|&k| builtin(Kind::Instrument(k), k, true))).collect();
     let mut plugins: Vec<Device> = s
         .catalog
         .plugins
@@ -106,7 +108,14 @@ impl Device {
 }
 
 impl Kind {
+    pub fn visual(&self) -> bool {
+        matches!(self, Self::Effect(VIDEO_FX) | Self::Instrument(SAMPLER))
+    }
+
     fn is_instance(&self, fx: &FxSlot) -> bool {
+        if let Some(r) = &fx.visual {
+            return self.visual() && r.sampler == matches!(self, Self::Instrument(_));
+        }
         match self {
             Self::Effect(kind) => fx.builtin.as_ref().is_some_and(|b| b.kind() == *kind),
             Self::Instrument(kind) => fx.instrument.as_ref().is_some_and(|i| i.name() == *kind),
@@ -196,6 +205,10 @@ pub fn hover(s: &mut State, target: Target, h: &PayloadHover) {
 
 impl State {
     pub fn drop_device(&mut self, target: Target, kind: &Kind) {
+        if kind.visual() && match target { Target::NewTrack => false, Target::Master => true, Target::Track(id) => self.project.track(id).is_none() } {
+            self.notice = Some("Video devices go on tracks".into());
+            return;
+        }
         let owner = match target {
             Target::Track(id) if id.monitor_pair().is_some() && (matches!(kind, Kind::Instrument(_))
                 || matches!(kind, Kind::Plugin { format, id } if self.catalog.plugins.iter().any(|p| p.instrument && p.format == *format && p.id == *id))) => {
