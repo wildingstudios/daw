@@ -95,6 +95,7 @@ jobs:
         uses: ./.github/actions/setup
         with:
           cache-key: release
+          universal-macos: ${{ runner.os == 'macOS' }}
 
       - name: Verify plugin exports
         uses: ./.github/actions/checks
@@ -104,11 +105,18 @@ jobs:
       - name: Build app and plugins
         shell: bash
         run: |
-          cargo build --release --locked -p daw -p daw-plugins
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            bash packaging/macos/build-universal.sh
+            build=target/x86_64-apple-darwin/release/build
+          else
+            cargo build --release --locked -p daw -p daw-plugins
+            build=target/release/build
+          fi
           icon=
-          for png in target/release/build/daw/*/out/icon.png; do
+          for png in "$build"/daw/*/out/icon.png; do
             if [[ "$png" -nt "$icon" ]]; then icon=$png; fi
           done
+          test -f "$icon"
           echo "DAW_ICON_DIR=${icon%/*}" >> "$GITHUB_ENV"
 
       - name: Sign Windows app and plugin DLL
@@ -152,7 +160,7 @@ jobs:
           app=$stage/daw.app
           rm -rf dist
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          cp target/release/daw "$app/Contents/MacOS/daw"
+          cp target/macos-universal/release/daw "$app/Contents/MacOS/daw"
           sed "s/@VERSION@/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
           icon="$DAW_ICON_DIR/icon-1024.png"
           set=dist/daw.iconset
@@ -201,6 +209,19 @@ jobs:
               echo "No APPLE_ID secret: not notarizing"
             fi
           fi
+
+      - name: Verify the universal macOS disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          volume=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$volume" "daw-v$DAW_VERSION-$ASSET.dmg"
+          trap 'hdiutil detach "$volume"' EXIT
+          [[ "$(readlink "$volume/Applications")" == /Applications ]]
+          app="$volume/daw.app"
+          codesign --verify --strict --all-architectures "$app"
+          lipo "$app/Contents/MacOS/daw" -verify_arch x86_64 arm64
 
       - name: Package Linux AppImage
         if: runner.os == 'Linux'
@@ -260,7 +281,7 @@ jobs:
             Darwin)
               for f in vst3 clap; do
                 mkdir -p "$stage/daw.$f/Contents/MacOS"
-                cp target/release/libdaw_plugins.dylib "$stage/daw.$f/Contents/MacOS/daw"
+                cp target/macos-universal/release/libdaw_plugins.dylib "$stage/daw.$f/Contents/MacOS/daw"
                 sed -e "s/@VERSION@/$version/g" -e "s/@FORMAT@/$f/g" \
                   packaging/plugins/Info.plist > "$stage/daw.$f/Contents/Info.plist"
                 printf 'BNDL????' > "$stage/daw.$f/Contents/PkgInfo"
@@ -298,6 +319,19 @@ jobs:
             pack
           fi
           echo "Made $zip_name"
+
+      - name: Verify the universal macOS plugins
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          unpack=$(mktemp -d)
+          ditto -x -k "daw-plugins-v$DAW_VERSION-$ASSET.zip" "$unpack"
+          for format in vst3 clap; do
+            bundle="$unpack/daw.$format"
+            codesign --verify --strict --all-architectures "$bundle"
+            lipo "$bundle/Contents/MacOS/daw" -verify_arch x86_64 arm64
+          done
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v7

@@ -39,6 +39,20 @@ Without Nix you install them yourself. You need Git, a C and C++ compiler, `make
 
 Linux builds need the JACK headers but load libjack only when it's there, so JACK (or PipeWire's JACK layer) isn't needed to run. macOS uses CoreAudio.
 
+### Universal macOS build
+
+On an Intel Mac or Apple silicon Mac with the macOS tools above, install both Rust targets and build the static codecs for each architecture. Repeat the `cargo ffmpeg` commands after `cargo clean`.
+
+```sh
+rustup target add x86_64-apple-darwin aarch64-apple-darwin
+export MACOSX_DEPLOYMENT_TARGET=12.0
+cargo ffmpeg --target x86_64-apple-darwin
+cargo ffmpeg --target aarch64-apple-darwin
+bash packaging/macos/build-universal.sh
+```
+
+The [build script](../packaging/macos/build-universal.sh) uses `lipo` to combine and verify both architectures in `target/macos-universal/release/daw` and `target/macos-universal/release/libdaw_plugins.dylib`. These are the inputs to packaging. An Intel Mac can build both slices and run the Intel slice. Test the arm64 slice on Apple silicon.
+
 ## Running
 
 ```
@@ -112,9 +126,11 @@ To publish manually, run `gh workflow run release.yml --ref main -f package=rele
 | Platform | File | Made by |
 | --- | --- | --- |
 | Windows x64 and arm64 | `daw.exe` itself, with its icon built in; run it from anywhere | Windows signing step |
-| macOS arm64 | Open the versioned `.dmg` and drag `daw.app` onto the **Applications** shortcut. The app name stays the same across versions. | macOS bundle step |
+| macOS 12 or later, Intel and Apple silicon | Open `daw-v<version>-macos-universal.dmg` and drag `daw.app` onto the **Applications** shortcut. | macOS bundle step |
 | Linux x64 and arm64 | `.AppImage` carrying the libraries a distribution may lack, with its menu entry and icon on the file | Linux packaging step using linuxdeploy |
 | Every platform | `daw-plugins-…zip` holding `daw.vst3` and `daw.clap`, each with the built-in audio effects, and where to put them | Plugin archive step |
+
+The release workflow builds [universal binaries](#universal-macos-build) on an Intel Mac. It mounts the disk image and extracts `daw-plugins-v<version>-macos-universal.zip` to check both architectures and the signatures of the app and both plugins. The macOS pull request tests run on Apple silicon.
 
 The `.daw` file type, menu entry and icon are registered by the app itself (Preferences > General > Open .daw files with this app), so none of them need an installer; from an AppImage it registers the `.AppImage` file, not its temporary mount.
 

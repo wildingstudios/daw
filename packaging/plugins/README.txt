@@ -1,7 +1,9 @@
 DAW effects for CLAP and VST3
 
-Each bundle contains the full set of built-in effects, including the tone
+Each bundle contains the built-in audio effects, including the tone
 generator and tuner. Install one or both formats, then rescan in your host.
+
+The macOS bundles support Intel and Apple silicon on macOS 12 or later.
 
 Load a .nam model in Amp and a WAV impulse response in Cab. No models or
 impulses are bundled. An empty Cab passes the input through unchanged.

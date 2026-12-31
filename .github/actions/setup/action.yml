@@ -10,6 +10,10 @@ inputs:
     description: Whether this run saves the Rust cache.
     default: 'true'
 
+  universal-macos:
+    description: Prepare both Intel and Apple silicon targets for a universal macOS release.
+    default: 'false'
+
 runs:
   using: composite
   steps:
@@ -38,8 +42,15 @@ runs:
 
     - name: Install macOS tools
       if: runner.os == 'macOS'
+      env:
+        UNIVERSAL_MACOS: ${{ inputs.universal-macos }}
       shell: bash
-      run: brew install nasm pkgconf cmake ninja autoconf autoconf-archive automake libtool
+      run: |
+        brew install nasm pkgconf cmake ninja autoconf autoconf-archive automake libtool
+        echo "MACOSX_DEPLOYMENT_TARGET=12.0" >> "$GITHUB_ENV"
+        if [[ "$UNIVERSAL_MACOS" == true ]]; then
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
+        fi
 
     - name: Locate libclang on Windows
       if: runner.os == 'Windows'
@@ -60,7 +71,7 @@ runs:
       with:
         path: ${{ runner.temp }}/vcpkg-archives
         key: >-
-          vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(
+          vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ inputs.universal-macos }}-${{ hashFiles(
             'crates/daw/Cargo.toml',
             'crates/daw-media/Cargo.toml',
             'crates/daw-engine/Cargo.toml'
@@ -68,6 +79,7 @@ runs:
 
     - name: Build FFmpeg
       env:
+        UNIVERSAL_MACOS: ${{ inputs.universal-macos }}
         VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-archives
       shell: bash
       run: |
@@ -86,5 +98,10 @@ runs:
         if [[ -d target/vcpkg && ! -f target/vcpkg/.vcpkg-root ]]; then
           rm -rf target/vcpkg
         fi
-        cargo ffmpeg
+        if [[ "$UNIVERSAL_MACOS" == true ]]; then
+          cargo ffmpeg --target x86_64-apple-darwin
+          cargo ffmpeg --target aarch64-apple-darwin
+        else
+          cargo ffmpeg
+        fi
         rm -rf target/vcpkg/buildtrees target/vcpkg/packages
