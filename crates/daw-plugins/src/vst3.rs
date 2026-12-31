@@ -734,7 +734,7 @@ impl IPluginFactory2Trait for Factory {
         info.classFlags = 0;
         copy8(if processor { sub_category(k.name) } else { "" }, &mut info.subCategories);
         copy8(crate::VENDOR, &mut info.vendor);
-        copy8(env!("CARGO_PKG_VERSION"), &mut info.version);
+        copy8(daw_core::VERSION, &mut info.version);
         copy8("VST 3.8.0", &mut info.sdkVersion);
         kResultOk
     }

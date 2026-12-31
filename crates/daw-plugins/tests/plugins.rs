@@ -144,6 +144,9 @@ fn keeps_its_settings(format: Format) {
 
 fn listed(format: Format) {
     let found = daw_host::describe(format, &installed(format)).unwrap();
+    for plugin in &found {
+        assert_eq!(plugin.version, daw_core::VERSION, "{format:?} {}", plugin.name);
+    }
     let names: Vec<&str> = found.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, kinds().iter().map(|k| k.name).collect::<Vec<_>>(), "{format:?}");
 }

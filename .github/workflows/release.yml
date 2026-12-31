@@ -1,6 +1,20 @@
 name: Release
 
 on:
+  push:
+    branches: ['**']
+    paths:
+      - 'crates/**'
+      - '!**/*.md'
+      - 'packaging/**'
+      - '.github/actions/**'
+      - .github/workflows/release.yml
+      - .cargo/config.toml
+      - Cargo.lock
+      - Cargo.toml
+      - rust-toolchain.toml
+      - LICENSE
+  pull_request:
   workflow_dispatch:
     inputs:
       package:
@@ -13,8 +27,8 @@ on:
           - private-alpha
 
 concurrency:
-  group: release-${{ inputs.package }}
-  cancel-in-progress: false
+  group: release-${{ inputs.package || 'release' }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -25,12 +39,13 @@ env:
 jobs:
   version:
     name: Prepare release
-    if: inputs.package == 'release' && github.ref == 'refs/heads/main'
+    if: inputs.package != 'private-alpha'
     runs-on: ubuntu-24.04
 
     outputs:
       matrix: ${{ steps.targets.outputs.matrix }}
       version: ${{ steps.next.outputs.version }}
+      publish: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
 
     steps:
       - name: Check out source
@@ -43,20 +58,9 @@ jobs:
       - name: Calculate release version
         id: next
         run: |
-          base=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\)\.[0-9]*"/\1/p' Cargo.toml | head -1)
-          [ -n "$base" ] || { echo "No version in Cargo.toml"; exit 1; }
-          last=$(
-            git ls-remote --tags --refs origin "v$base.*" |
-              sed 's|.*refs/tags/v||' | sort -V | tail -1
-          )
-          if [[ -n "$last" && ! "$last" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Invalid release tag"
-            exit 1
-          fi
-          version="$base.0"
-          if [[ -n "$last" ]]; then
-            version="$base.$(( ${last##*.} + 1 ))"
-          fi
+          workspace=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          version="${workspace%.*}.$GITHUB_RUN_NUMBER"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "### v$version" >> "$GITHUB_STEP_SUMMARY"
 
@@ -99,14 +103,20 @@ jobs:
 
       - name: Build app and plugins
         shell: bash
-        run: cargo build --release --locked -p daw -p daw-plugins
+        run: |
+          cargo build --release --locked -p daw -p daw-plugins
+          icon=
+          for png in target/release/build/daw/*/out/icon.png; do
+            if [[ "$png" -nt "$icon" ]]; then icon=$png; fi
+          done
+          echo "DAW_ICON_DIR=${icon%/*}" >> "$GITHUB_ENV"
 
       - name: Sign Windows app and plugin DLL
         shell: bash
         if: runner.os == 'Windows'
         env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          WINDOWS_CERTIFICATE: ${{ needs.version.outputs.publish == 'true' && secrets.WINDOWS_CERTIFICATE || '' }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ needs.version.outputs.publish == 'true' && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
         run: |
           if [[ -n "$WINDOWS_CERTIFICATE" ]]; then
             pfx=$(mktemp)
@@ -128,12 +138,12 @@ jobs:
       - name: Create macOS app and disk image
         if: runner.os == 'macOS'
         env:
-          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          MACOS_CERTIFICATE: ${{ needs.version.outputs.publish == 'true' && secrets.MACOS_CERTIFICATE || '' }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ needs.version.outputs.publish == 'true' && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
+          MACOS_SIGNING_IDENTITY: ${{ needs.version.outputs.publish == 'true' && secrets.MACOS_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ needs.version.outputs.publish == 'true' && secrets.APPLE_ID || '' }}
+          APPLE_TEAM_ID: ${{ needs.version.outputs.publish == 'true' && secrets.APPLE_TEAM_ID || '' }}
+          APPLE_APP_PASSWORD: ${{ needs.version.outputs.publish == 'true' && secrets.APPLE_APP_PASSWORD || '' }}
         run: |
           set -euo pipefail
           version=$DAW_VERSION
@@ -144,7 +154,7 @@ jobs:
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           cp target/release/daw "$app/Contents/MacOS/daw"
           sed "s/@VERSION@/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
-          icon=$(ls -t target/release/build/daw/*/out/icon-1024.png | head -1)
+          icon="$DAW_ICON_DIR/icon-1024.png"
           set=dist/daw.iconset
           mkdir -p "$set"
           for s in 16 32 128 256 512; do
@@ -167,8 +177,7 @@ jobs:
             rm "$RUNNER_TEMP/daw.p12"
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
               -k "$pass" "$keychain" > /dev/null
-            security list-keychains -d user -s "$keychain" \
-              $(security list-keychains -d user | tr -d '"')
+            security list-keychains -d user | xargs security list-keychains -d user -s "$keychain"
             codesign --force --options runtime --timestamp \
               --entitlements packaging/macos/entitlements.plist \
               --sign "$MACOS_SIGNING_IDENTITY" "$app"
@@ -208,8 +217,7 @@ jobs:
           chmod +x "$deploy"
           # Clear the AppImage marker to run linuxdeploy without a binfmt handler.
           printf '\0\0\0' | dd of="$deploy" bs=1 seek=8 count=3 conv=notrunc 2> /dev/null
-          icon=$(ls -t target/release/build/daw/*/out/icon.png | head -1)
-          cp "$icon" dist/appimage/icon/daw.png
+          cp "$DAW_ICON_DIR/icon.png" dist/appimage/icon/daw.png
           export APPIMAGE_EXTRACT_AND_RUN=1 LDAI_OUTPUT="daw-v$version-$asset.AppImage"
           "$deploy" --appdir dist/appimage/AppDir \
             --executable target/release/daw \
@@ -221,11 +229,11 @@ jobs:
       - name: Package VST3 and CLAP plugins
         shell: bash
         env:
-          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          MACOS_CERTIFICATE: ${{ runner.os == 'macOS' && needs.version.outputs.publish == 'true' && secrets.MACOS_CERTIFICATE || '' }}
+          MACOS_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && needs.version.outputs.publish == 'true' && secrets.MACOS_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ runner.os == 'macOS' && needs.version.outputs.publish == 'true' && secrets.APPLE_ID || '' }}
+          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && needs.version.outputs.publish == 'true' && secrets.APPLE_TEAM_ID || '' }}
+          APPLE_APP_PASSWORD: ${{ runner.os == 'macOS' && needs.version.outputs.publish == 'true' && secrets.APPLE_APP_PASSWORD || '' }}
         run: |
           set -euo pipefail
           version=$DAW_VERSION
@@ -304,12 +312,14 @@ jobs:
 
   publish:
     name: Publish release
+    if: needs.version.outputs.publish == 'true'
     permissions:
       contents: write
     needs: [version, build]
     runs-on: ubuntu-24.04
     env:
       TAG: v${{ needs.version.outputs.version }}
+      GH_REPO: ${{ github.repository }}
 
     steps:
       - name: Download release artifacts
@@ -326,11 +336,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" dist/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "$TAG" \
-            --generate-notes
+          if release=$(gh release view "$TAG" --json isDraft,targetCommitish); then
+            [[ "$(jq -r .targetCommitish <<< "$release")" == "$GITHUB_SHA" ]]
+            jq -e .isDraft <<< "$release" > /dev/null || exit 0
+          else
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+          fi
+          gh release upload "$TAG" dist/* --clobber
+          gh release edit "$TAG" --draft=false
 
   portable:
     name: Build private Windows alpha

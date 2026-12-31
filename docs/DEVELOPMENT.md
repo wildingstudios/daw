@@ -42,7 +42,8 @@ Linux builds need the JACK headers but load libjack only when it's there, so JAC
 ## Running
 
 ```
-cargo run -p daw                          # open the app
+cargo run                                 # open the app (daw is the default member)
+cargo run -p daw                          # same, explicitly
 cargo run -p daw -- song.daw              # open a project
 cargo run -p daw -- song.rpp              # open an RPP project
 cargo run -p daw -- render song.daw out.wav --rate 48000 --format 24
@@ -102,20 +103,22 @@ Enable **External sidechain** on effects that need a separate key signal. Amp an
 
 ## Releases
 
-Run the [Release workflow](../.github/workflows/release.yml) from the Actions tab on `main`, or use `gh workflow run release.yml --ref main -f package=release`. Publishing requires all platform builds to succeed. Pull requests run Clippy and tests. See the [licensing review](LICENSING.md) before distributing a build.
+The [Release workflow](../.github/workflows/release.yml) builds the app and plugins for every pull request and for branch pushes that change source, packaging or build inputs. Pull requests also run Clippy and tests. Only builds from `main` publish a [GitHub release](https://github.com/mbwilding/daw/releases), after every platform succeeds. Other builds are available as workflow artefacts. Review the [distribution notes](LICENSING.md) before merging to `main`.
 
-The release workflow builds and packages the app and plugins for each platform. In a private repository, choose `private-alpha` in the [Release workflow](../.github/workflows/release.yml) to build a portable Windows ZIP and SHA-256 checksum as workflow artifacts without publishing a release.
+The version takes its major and minor numbers from `[workspace.package]` in the root `Cargo.toml`. The patch number is the Release workflow run number. For example, run 42 with workspace version `0.1.0` builds version `0.1.42` and publishes tag `v0.1.42` on `main`. Run numbers can skip between releases. Rerunning a job keeps the same version.
+
+To publish manually, run `gh workflow run release.yml --ref main -f package=release`. In a private repository, choose `private-alpha` in Actions to build only a portable Windows ZIP and SHA-256 checksum without publishing.
 
 | Platform | File | Made by |
 | --- | --- | --- |
 | Windows x64 and arm64 | `daw.exe` itself, with its icon built in; run it from anywhere | Windows signing step |
-| macOS arm64 | `.dmg` holding `daw.app`, with its icon, to drag into Applications | macOS bundle step |
+| macOS arm64 | Open the versioned `.dmg` and drag `daw.app` onto the **Applications** shortcut. The app name stays the same across versions. | macOS bundle step |
 | Linux x64 and arm64 | `.AppImage` carrying the libraries a distribution may lack, with its menu entry and icon on the file | Linux packaging step using linuxdeploy |
 | Every platform | `daw-plugins-…zip` holding `daw.vst3` and `daw.clap`, each with every built-in effect, and where to put them | Plugin archive step |
 
 The `.daw` file type, menu entry and icon are registered by the app itself (Preferences > General > Open .daw files with this app), so none of them need an installer; from an AppImage it registers the `.AppImage` file, not its temporary mount.
 
-Signing happens when these repository secrets are set, and is skipped otherwise (macOS then signs ad hoc):
+Release builds from `main` use these repository secrets when configured. Other builds and builds without certificates use ad hoc signing on macOS and remain unsigned on Windows.
 
 | Secret | What |
 | --- | --- |
@@ -124,7 +127,5 @@ Signing happens when these repository secrets are set, and is skipped otherwise 
 | `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | An Apple ID, team and app specific password; with these the `.dmg` and the plugins are notarized and stapled |
 
 The app bundle's identifier is `io.github.daw`, in `packaging/macos/Info.plist`.
-
-The version is `major.minor` from `version` in the root `Cargo.toml`, plus a patch number one past the highest `v<major>.<minor>.*` tag. Bump `major.minor` there to start a new series at `.0`. CI builds the binary with that version and tags the commit when it publishes the release.
 
 [All guides](README.md)

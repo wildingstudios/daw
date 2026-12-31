@@ -62,7 +62,7 @@ fn descriptors() -> &'static [Described] {
                 .iter()
                 .map(|k| {
                     let c = |s: &str| CString::new(s).unwrap_or_default();
-                    let strings = vec![c(&k.id), c(k.name), c(crate::VENDOR), c(crate::URL), c(env!("CARGO_PKG_VERSION")), c(&format!("{}, as daw has it built in.", k.name)), c("audio-effect"), c(category(k.name)), c("stereo")];
+                    let strings = vec![c(&k.id), c(k.name), c(crate::VENDOR), c(crate::URL), c(daw_core::VERSION), c(&format!("{}, as daw has it built in.", k.name)), c("audio-effect"), c(category(k.name)), c("stereo")];
                     let features: Box<[*const c_char]> = vec![strings[6].as_ptr(), strings[7].as_ptr(), strings[8].as_ptr(), std::ptr::null()].into_boxed_slice();
                     let desc = clap_plugin_descriptor {
                         clap_version: CLAP_VERSION,
