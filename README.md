@@ -30,7 +30,7 @@
 Follow the [platform setup](docs/DEVELOPMENT.md#building) for Windows, macOS or Linux. On [NixOS](docs/NIXOS.md), use `nix develop` in place of `cargo install cargo-vcpkg`. For a quick checkout, clone only the latest commit.
 
 ```sh
-git clone --depth 1 https://github.com/mbwilding/daw.git
+git clone --depth 1 https://github.com/wildingstudios/daw.git
 cd daw
 cargo install cargo-vcpkg
 cargo ffmpeg

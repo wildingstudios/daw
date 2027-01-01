@@ -15,7 +15,7 @@ nix.settings.experimental-features = [ "nix-command" "flakes" ];
 Use a native Linux filesystem for the checkout on Linux. If you also build on Windows, keep separate checkouts so the two platforms have separate Cargo and vcpkg build directories.
 
 ```sh
-git clone --depth 1 https://github.com/mbwilding/daw.git
+git clone --depth 1 https://github.com/wildingstudios/daw.git
 cd daw
 nix develop
 cargo ffmpeg

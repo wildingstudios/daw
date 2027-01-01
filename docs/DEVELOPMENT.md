@@ -7,7 +7,7 @@
 Start with Git, Rust and the platform dependencies below. Check the minimum Rust version in `Cargo.toml`. Clone just the latest commit for a quick build. If you need the full history later, run `git fetch --unshallow`.
 
 ```sh
-git clone --depth 1 https://github.com/mbwilding/daw.git
+git clone --depth 1 https://github.com/wildingstudios/daw.git
 cd daw
 cargo install cargo-vcpkg   # once per machine (the Nix flake includes it)
 cargo ffmpeg                # once per checkout, and again after cargo clean
@@ -117,7 +117,7 @@ Enable **External sidechain** on effects that need a separate key signal. Amp an
 
 ## Releases
 
-The [Release workflow](../.github/workflows/release.yml) builds the app and plugins for every pull request and for branch pushes that change source, packaging or build inputs. Pull requests also run Clippy and tests. Only builds from `main` publish a [GitHub release](https://github.com/mbwilding/daw/releases), after every platform succeeds. Other builds are available as workflow artefacts. Review the [distribution notes](LICENSING.md) before merging to `main`.
+The [Release workflow](../.github/workflows/release.yml) builds the app and plugins for every pull request and for branch pushes that change source, packaging or build inputs. Pull requests also run Clippy and tests. Only builds from `main` publish a [GitHub release](https://github.com/wildingstudios/daw/releases), after every platform succeeds. Other builds are available as workflow artefacts. Review the [distribution notes](LICENSING.md) before merging to `main`.
 
 The version takes its major and minor numbers from `[workspace.package]` in the root `Cargo.toml`. The patch number is the Release workflow run number. For example, run 42 with workspace version `0.1.0` builds version `0.1.42` and publishes tag `v0.1.42` on `main`. Run numbers can skip between releases. Rerunning a job keeps the same version.
 
