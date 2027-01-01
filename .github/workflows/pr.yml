@@ -32,7 +32,7 @@ jobs:
   check:
     name: ${{ matrix.name }}
     needs: platforms
-    runs-on: ${{ matrix.check_os || matrix.os }}
+    runs-on: ${{ matrix.runner }}
 
     strategy:
       fail-fast: false

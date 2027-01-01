@@ -27,7 +27,7 @@ runs:
         rustc --version
 
     - name: Install Linux dependencies
-      if: runner.os == 'Linux'
+      if: runner.os == 'Linux' && runner.environment == 'github-hosted'
       shell: bash
       run: |
         sudo apt-get update
@@ -46,7 +46,9 @@ runs:
         UNIVERSAL_MACOS: ${{ inputs.universal-macos }}
       shell: bash
       run: |
-        brew install nasm pkgconf cmake ninja autoconf autoconf-archive automake libtool
+        if [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]; then
+          brew install nasm pkgconf cmake ninja autoconf autoconf-archive automake libtool
+        fi
         echo "MACOSX_DEPLOYMENT_TARGET=12.0" >> "$GITHUB_ENV"
         if [[ "$UNIVERSAL_MACOS" == true ]]; then
           rustup target add x86_64-apple-darwin aarch64-apple-darwin

@@ -125,9 +125,9 @@ To publish manually, run `gh workflow run release.yml --ref main -f package=rele
 
 | Platform | File | Made by |
 | --- | --- | --- |
-| Windows x64 and arm64 | `daw.exe` itself, with its icon built in; run it from anywhere | Windows signing step |
+| Windows x64 | `daw.exe` itself, with its icon built in; run it from anywhere | Windows signing step |
 | macOS 12 or later, Intel and Apple silicon | Open `daw-v<version>-macos-universal.dmg` and drag `daw.app` onto the **Applications** shortcut. | macOS bundle step |
-| Linux x64 and arm64 | `.AppImage` carrying the libraries a distribution may lack, with its menu entry and icon on the file | Linux packaging step using linuxdeploy |
+| Linux x64 | `.AppImage` carrying the libraries a distribution may lack, with its menu entry and icon on the file | Linux packaging step using linuxdeploy |
 | Every platform | `daw-plugins-…zip` holding `daw.vst3` and `daw.clap`, each with the built-in audio effects, and where to put them | Plugin archive step |
 
 The release workflow builds [universal binaries](#universal-macos-build) on an Intel Mac. It mounts the disk image and extracts `daw-plugins-v<version>-macos-universal.zip` to check both architectures and the signatures of the app and both plugins. The macOS pull request tests run on Apple silicon.

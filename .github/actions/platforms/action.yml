@@ -16,11 +16,9 @@ runs:
         jq -r '"matrix=" + tojson' <<'JSON' >> "$GITHUB_OUTPUT"
         {
           "include": [
-            { "name": "Windows x64",   "os": "windows-latest",   "asset": "windows-x64" },
-            { "name": "Windows arm64", "os": "windows-11-arm",   "asset": "windows-arm64" },
-            { "name": "macOS",         "os": "macos-26-intel",   "asset": "macos-universal", "check_os": "macos-latest" },
-            { "name": "Linux x64",     "os": "ubuntu-24.04",     "asset": "linux-x64" },
-            { "name": "Linux arm64",   "os": "ubuntu-24.04-arm", "asset": "linux-arm64" }
+            { "name": "Windows x64",   "runner": ["self-hosted", "Windows", "X64", "proxmox-windows"], "asset": "windows-x64" },
+            { "name": "macOS",         "runner": ["self-hosted", "macOS", "X64", "proxmox-mac"], "asset": "macos-universal" },
+            { "name": "Linux x64",     "runner": ["self-hosted", "Linux", "X64", "proxmox-linux"], "asset": "linux-x64" }
           ]
         }
         JSON
