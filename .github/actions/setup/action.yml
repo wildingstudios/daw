@@ -17,6 +17,9 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Use the persistent build cache
+      uses: ./.github/actions/persistent-cache
+
     - name: Install pinned Rust toolchain
       shell: bash
       run: |
@@ -63,12 +66,14 @@ runs:
         echo "LIBCLANG_PATH=$llvm" >> "$GITHUB_ENV"
 
     - name: Cache Rust dependencies
+      if: runner.environment == 'github-hosted'
       uses: Swatinem/rust-cache@v2
       with:
         key: ${{ inputs.cache-key }}
         save-if: ${{ inputs.save-cache }}
 
     - name: Cache vcpkg binaries
+      if: runner.environment == 'github-hosted'
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/vcpkg-archives
@@ -82,7 +87,7 @@ runs:
     - name: Build FFmpeg
       env:
         UNIVERSAL_MACOS: ${{ inputs.universal-macos }}
-        VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-archives
+        VCPKG_DEFAULT_BINARY_CACHE: ${{ env.VCPKG_ARCHIVES || format('{0}/vcpkg-archives', runner.temp) }}
       shell: bash
       run: |
         mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"

@@ -195,8 +195,10 @@ jobs:
           fi
 
           ln -s /Applications "$stage/Applications"
+          cp "$app/Contents/Resources/daw.icns" "$stage/.VolumeIcon.icns"
+          SetFile -a C "$stage"
           dmg="daw-v$version-$asset.dmg"
-          hdiutil create -volname daw -srcfolder "$stage" -ov -format UDZO "$dmg"
+          hdiutil create -volname daw -srcfolder "$stage" -ov -fs HFS+ -format UDZO "$dmg"
 
           if [ -n "${MACOS_CERTIFICATE:-}" ]; then
             codesign --force --timestamp --sign "$MACOS_SIGNING_IDENTITY" "$dmg"
@@ -219,6 +221,7 @@ jobs:
           hdiutil attach -readonly -nobrowse -mountpoint "$volume" "daw-v$DAW_VERSION-$ASSET.dmg"
           trap 'hdiutil detach "$volume"' EXIT
           [[ "$(readlink "$volume/Applications")" == /Applications ]]
+          cmp "$volume/.VolumeIcon.icns" "$volume/daw.app/Contents/Resources/daw.icns"
           app="$volume/daw.app"
           codesign --verify --strict --all-architectures "$app"
           lipo "$app/Contents/MacOS/daw" -verify_arch x86_64 arm64

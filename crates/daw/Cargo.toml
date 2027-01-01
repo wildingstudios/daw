@@ -9,6 +9,7 @@ license.workspace = true
 [package.metadata.vcpkg]
 git = "https://github.com/microsoft/vcpkg"
 rev = "aa51188912cc6622d21fef9663697914f94e2855"
+overlay-triplets-path = "packaging/vcpkg/triplets"
 
 [package.metadata.vcpkg.target]
 x86_64-pc-windows-msvc = { triplet = "x64-windows-static-md" }

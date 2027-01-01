@@ -13,12 +13,21 @@ runs:
       id: targets
       shell: bash
       run: |
-        jq -r '"matrix=" + tojson' <<'JSON' >> "$GITHUB_OUTPUT"
+        trusted=false
+        if [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" != pull_request ]]; then
+          trusted=true
+        fi
+        jq -r --argjson trusted "$trusted" \
+          '.include |= map(.runner = (if $trusted then .self else .hosted end) | del(.self, .hosted)) | "matrix=" + tojson' \
+          <<'JSON' >> "$GITHUB_OUTPUT"
         {
           "include": [
-            { "name": "Windows x64",   "runner": ["self-hosted", "Windows", "X64", "proxmox-windows"], "asset": "windows-x64" },
-            { "name": "macOS",         "runner": ["self-hosted", "macOS", "X64", "proxmox-mac"], "asset": "macos-universal" },
-            { "name": "Linux x64",     "runner": ["self-hosted", "Linux", "X64", "proxmox-linux"], "asset": "linux-x64" }
+            { "name": "Windows x64", "asset": "windows-x64",
+              "self": ["self-hosted", "Windows", "X64", "proxmox-windows"], "hosted": "windows-latest" },
+            { "name": "macOS", "asset": "macos-universal",
+              "self": ["self-hosted", "macOS", "X64", "proxmox-mac"], "hosted": "macos-26-intel" },
+            { "name": "Linux x64", "asset": "linux-x64",
+              "self": ["self-hosted", "Linux", "X64", "proxmox-linux"], "hosted": "ubuntu-24.04" }
           ]
         }
         JSON
