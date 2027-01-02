@@ -36,7 +36,8 @@ runs:
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends \
           nasm pkg-config cmake ninja-build autoconf autoconf-archive automake libtool \
-          libclang-dev libasound2-dev libjack-jackd2-dev libwayland-dev libxkbcommon-dev
+          libclang-dev libasound2-dev libjack-jackd2-dev libwayland-dev libxkbcommon-dev \
+          libfontconfig1-dev
 
         # vcpkg has no tools of its own for arm64 Linux.
         if [[ "$RUNNER_ARCH" == ARM64 ]]; then
