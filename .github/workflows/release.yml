@@ -68,7 +68,7 @@ jobs:
     name: ${{ matrix.name }}
     needs: version
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 180
+    timeout-minutes: 360
     env:
       ASSET: ${{ matrix.asset }}
       DAW_VERSION: ${{ needs.version.outputs.version }}
